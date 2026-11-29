@@ -97,7 +97,7 @@ test.describe('X4 · 本地打码', () => {
     await expect(width).toBeDisabled();
     await expect(overlay).toBeInViewport();
 
-    const image = await stage.locator('img.result-image').boundingBox();
+    const image = await stage.locator('canvas.result-image').boundingBox();
     await page.mouse.move(image.x + image.width * 0.2, image.y + image.height * 0.2);
     await page.mouse.down();
     await page.mouse.move(image.x + image.width * 0.8, image.y + image.height * 0.4, { steps: 5 });
