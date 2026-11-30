@@ -138,4 +138,39 @@ test.describe('Quality edits', () => {
     expect(await page.evaluate(() => window.busyStates)).toEqual([]);
     expect(await previewHash(page)).toBe(hash);
   });
+
+  test('a superseded quality encode that finishes last cannot replace the byte count', async ({ page }) => {
+    await gotoApp(page);
+    await uploadScreens(page, 2);
+    await selectFormat(page, 'JPEG');
+    await waitForResult(page);
+    const size = page.locator('.output-meta__size');
+    await expect(size).toHaveText(/^\d/);
+    await page.evaluate(() => {
+      window.originalToBlob = HTMLCanvasElement.prototype.toBlob;
+      window.heldEncodes = {};
+      HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
+        return window.originalToBlob.call(this, (blob) => {
+          window.heldEncodes[quality] = () => callback(blob);
+        }, type, quality);
+      };
+    });
+
+    await openSettings(page);
+    await setRangeWithKeyboard(page, '质量', 1, 'ArrowLeft');
+    await page.waitForFunction(() => window.heldEncodes[0.85]);
+    await setRangeWithKeyboard(page, '质量', 1, 'ArrowLeft');
+    await page.waitForFunction(() => window.heldEncodes[0.8]);
+    await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.originalToBlob; });
+
+    await page.evaluate(() => window.heldEncodes[0.8]());
+    await expect(size).toHaveText(/^\d/);
+    const current = await size.textContent();
+    await page.evaluate(() => window.heldEncodes[0.85]());
+    await page.waitForTimeout(250);
+    await expect(size).toHaveText(current);
+
+    const { bytes } = await downloadAndRead(page, '下载 JPEG');
+    await expect(size).toHaveText(sizeText(bytes));
+  });
 });

@@ -46,6 +46,7 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
     const { t } = useI18n();
     const canvasRef = useRef(null);
     const generationRef = useRef(0);
+    const currentGetBlobRef = useRef(null);
     const exportInFlightRef = useRef(false);
     const copyTimerRef = useRef(null);
     const advancedRef = useRef(null);
@@ -225,7 +226,9 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
             if (!encoding) {
                 encoding = canvasToBlob(canvas, result.format.mime, result.format.lossy ? quality : undefined);
                 encoding.then(
-                    (blob) => setEncodedSize({ getBlob, bytes: blob.size }),
+                    (blob) => {
+                        if (currentGetBlobRef.current === getBlob) setEncodedSize({ getBlob, bytes: blob.size });
+                    },
                     () => { encoding = null; }
                 );
             }
@@ -233,6 +236,10 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
         };
         return { ...result, getBlob };
     }, [rendered, quality]);
+
+    useEffect(() => {
+        currentGetBlobRef.current = output?.getBlob ?? null;
+    }, [output]);
 
     useEffect(() => {
         if (!output || isGenerating) return undefined;
