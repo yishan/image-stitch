@@ -466,7 +466,8 @@ export const getResolutionSummary = (loadedImages, { direction = 'vertical', gri
             if (!item) return;
             if (item.transform.fit === 'cover') {
                 const baseScale = Math.max(placement.width / item.width, placement.height / item.height);
-                if (baseScale > 1 + 1e-6) upscaled += 1;
+                const scale = baseScale * (placement.zoom ?? 1);
+                if (scale > 1 + 1e-6) upscaled += 1;
             } else if (item.width < placement.width && item.height < placement.height) {
                 centered += 1;
             }

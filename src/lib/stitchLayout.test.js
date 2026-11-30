@@ -427,4 +427,21 @@ test('getResolutionSummary distinguishes centred contain vs upscaled cover acros
         getResolutionSummary([wide, medium], { direction: 'collage', gridPreset: '2x2' }),
         { centered: 1, upscaled: 0 }
     );
+
+    // Fixed-grid Cover zoom enlarges even when baseScale is 1.
+    const square = { width: 1000, height: 1000 };
+    assert.deepEqual(
+        getResolutionSummary(
+            [{ ...square, transform: { fit: 'cover', zoom: 1 } }, square],
+            { direction: 'collage', gridPreset: '2x2' }
+        ),
+        { centered: 0, upscaled: 0 }
+    );
+    assert.deepEqual(
+        getResolutionSummary(
+            [{ ...square, transform: { fit: 'cover', zoom: 2 } }, square],
+            { direction: 'collage', gridPreset: '2x2' }
+        ),
+        { centered: 0, upscaled: 1 }
+    );
 });

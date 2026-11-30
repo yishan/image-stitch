@@ -373,8 +373,10 @@ test.describe('Sprint B · 焦点缩放', () => {
     await fitGroup(page).getByRole('button', { name: '填满' }).click();
 
     const zoom = page.getByLabel('图片缩放');
+    const note = page.locator('.preview-note');
     await expect(zoom).toBeVisible();
     await expect(zoom).toHaveValue('1');
+    await expect(note).toHaveCount(0);
 
     await zoom.evaluate((input) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -384,14 +386,17 @@ test.describe('Sprint B · 焦点缩放', () => {
     });
 
     await expect(page.locator('.focus-editor__zoom-value')).toHaveText('200%');
+    await expect(note).toHaveText('1 张图片分辨率偏小，将按「填满」放大');
     await expectResultSize(page, 1000, 1000);
 
     await zoom.focus();
     await page.keyboard.press('Control+z');
     await expect(zoom).toHaveValue('1');
     await expect(page.locator('.focus-editor__zoom-value')).toHaveText('100%');
+    await expect(note).toHaveCount(0);
     await page.keyboard.press('Control+Shift+z');
     await expect(zoom).toHaveValue('2');
+    await expect(note).toHaveText('1 张图片分辨率偏小，将按「填满」放大');
     await page.locator('body').click({ position: { x: 5, y: 5 } });
 
     await waitForSessionSaved(page);
