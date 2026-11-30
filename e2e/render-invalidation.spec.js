@@ -1,5 +1,15 @@
+import fs from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { gotoApp, openSettings, runOnlyIn, setRangeWithKeyboard, uploadScreens, waitForResult } from './helpers/app.js';
+import {
+  gotoApp,
+  openSettings,
+  runOnlyIn,
+  selectFormat,
+  setRangeWithKeyboard,
+  uploadScreens,
+  waitForResult
+} from './helpers/app.js';
+import { downloadAndRead, isJpeg, jpegSize } from './helpers/downloads.js';
 
 test.describe('Render invalidation', () => {
   runOnlyIn('desktop-chromium');
@@ -59,5 +69,73 @@ test.describe('Render invalidation', () => {
     await openSettings(page);
     const before = await page.evaluate(() => window.encodeCount);
     expect(await measure('pixel-gap', () => setRangeWithKeyboard(page, 'Spacing', 1))).toBeGreaterThan(before);
+  });
+});
+
+test.describe('Quality edits', () => {
+  runOnlyIn('desktop-chromium');
+
+  const sizeText = (bytes) => `${Math.max(1, Math.round(bytes.length / 1024))} KB`;
+
+  const previewHash = (page) => page.locator('canvas.result-image').evaluate(async (canvas) => {
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  });
+
+  const downloadSlices = async (page) => {
+    const downloads = [];
+    page.on('download', (download) => downloads.push(download));
+    await page.getByRole('button', { name: '下载 2 张切片' }).click();
+    await expect.poll(() => downloads.length, { timeout: 20_000 }).toBe(2);
+    page.removeAllListeners('download');
+    const files = await Promise.all(downloads.map(async (download) => fs.readFile(await download.path())));
+    return files.reduce((total, bytes) => total + bytes.length, 0);
+  };
+
+  test('re-encode Download, slices and the byte count without redrawing the preview', async ({ page }) => {
+    await gotoApp(page);
+    await uploadScreens(page, 2);
+    await selectFormat(page, 'JPEG');
+    await waitForResult(page);
+    const size = page.locator('.output-meta__size');
+    const at90 = await downloadAndRead(page, '下载 JPEG');
+    await expect(size).toHaveText(sizeText(at90.bytes));
+    const hash = await previewHash(page);
+
+    await page.evaluate(() => {
+      window.drawCount = 0;
+      const original = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+        window.drawCount += 1;
+        return original.apply(this, args);
+      };
+      window.busyStates = [];
+      new MutationObserver(() => {
+        window.busyStates.push(document.querySelector('.stage').getAttribute('aria-busy'));
+      }).observe(document.querySelector('.stage'), { attributeFilter: ['aria-busy'] });
+    });
+
+    await openSettings(page);
+    await setRangeWithKeyboard(page, '质量', 2, 'ArrowLeft');
+    await expect(page.getByLabel('质量')).toHaveValue('80');
+    await expect(size).not.toHaveText(sizeText(at90.bytes));
+    const at80 = await downloadAndRead(page, '下载 JPEG');
+    expect(isJpeg(at80.bytes)).toBe(true);
+    expect(jpegSize(at80.bytes)).toEqual({ width: 500, height: 3200 });
+    expect(at80.bytes.length).toBeLessThan(at90.bytes.length);
+    await expect(size).toHaveText(sizeText(at80.bytes));
+    expect(await page.evaluate(() => window.drawCount)).toBe(0);
+
+    await openSettings(page);
+    await page.getByLabel('切片高度', { exact: true }).selectOption('2048');
+    const slicesAt80 = await downloadSlices(page);
+    await openSettings(page);
+    await setRangeWithKeyboard(page, '质量', 2);
+    await expect(page.getByLabel('质量')).toHaveValue('90');
+    expect(await downloadSlices(page)).toBeGreaterThan(slicesAt80);
+
+    expect(await page.evaluate(() => window.busyStates)).toEqual([]);
+    expect(await previewHash(page)).toBe(hash);
   });
 });

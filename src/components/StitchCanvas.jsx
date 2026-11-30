@@ -53,7 +53,8 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isGenerating, setIsGenerating] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
-    const [output, setOutput] = useState(null);
+    const [rendered, setRendered] = useState(null);
+    const [encodedSize, setEncodedSize] = useState(null);
     const [error, setError] = useState('');
     const [actionMessage, setActionMessage] = useState(null);
     const actionMessageText = actionMessage ? t(actionMessage.key, actionMessage.params) : '';
@@ -67,10 +68,11 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
     const exportSettings = settings.export || DEFAULT_EXPORT_SETTINGS;
     const { direction, showWave: wave, gap, margin, seamStrength, gridPreset, backgroundColor, radius } = settings;
     const { format: exportFormat, quality, sizeMode, customEdge } = exportSettings;
+    // Quality only affects encoding, so it is left out to keep quality edits from redrawing the canvas.
     const renderSettings = useMemo(() => ({
         direction, showWave: wave, gap, margin, seamStrength, gridPreset, backgroundColor, radius,
-        export: { format: exportFormat, quality, sizeMode, customEdge }
-    }), [direction, wave, gap, margin, seamStrength, gridPreset, backgroundColor, radius, exportFormat, quality, sizeMode, customEdge]);
+        export: { format: exportFormat, sizeMode, customEdge }
+    }), [direction, wave, gap, margin, seamStrength, gridPreset, backgroundColor, radius, exportFormat, sizeMode, customEdge]);
     const format = getExportFormat(exportSettings.format);
     const support = getExportSupport();
     const showWave = settings.showWave !== false;
@@ -134,7 +136,6 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
         if (images.length === 0) return undefined;
 
         let cancelled = false;
-        let sizeTimer;
         const generation = ++generationRef.current;
         const isCurrentGeneration = () => !cancelled && generation === generationRef.current;
 
@@ -184,29 +185,11 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
                     };
                 }
 
-                let encoding;
-                const getBlob = () => {
-                    if (!encoding) {
-                        encoding = canvasToBlob(
-                            canvas,
-                            plan.format.mime,
-                            plan.format.lossy ? renderSettings.export.quality : undefined
-                        );
-                        encoding.then((blob) => {
-                            if (isCurrentGeneration()) {
-                                setOutput((current) => (
-                                    current?.getBlob === getBlob ? { ...current, bytes: blob.size } : current
-                                ));
-                            }
-                        }, () => { encoding = null; });
-                    }
-                    return encoding;
-                };
-                setOutput({
+                setRendered({
+                    canvas,
                     width: plan.width,
                     height: plan.height,
                     scale: plan.scale,
-                    getBlob,
                     format: plan.format,
                     sizeMode: plan.exportSettings?.sizeMode,
                     customEdge: plan.exportSettings?.customEdge,
@@ -214,12 +197,10 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
                     maxPixels: plan.maxPixels,
                     flattened: plan.flattened
                 });
-                // Give the preview a chance to paint and skip size work for superseded edits.
-                sizeTimer = window.setTimeout(getBlob, SIZE_ENCODE_DELAY_MS);
             } catch (generationError) {
                 if (isCurrentGeneration()) {
                     setError({ code: generationError.code || 'render', params: generationError.params });
-                    setOutput(null);
+                    setRendered(null);
                 }
             } finally {
                 if (isCurrentGeneration()) setIsGenerating(false);
@@ -232,10 +213,33 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
         return () => {
             cancelled = true;
             window.clearTimeout(timer);
-            window.clearTimeout(sizeTimer);
             if (generationRef.current === generation) generationRef.current += 1;
         };
     }, [images, renderSettings, redactions, retryKey]);
+
+    const output = useMemo(() => {
+        if (!rendered) return null;
+        const { canvas, ...result } = rendered;
+        let encoding;
+        const getBlob = () => {
+            if (!encoding) {
+                encoding = canvasToBlob(canvas, result.format.mime, result.format.lossy ? quality : undefined);
+                encoding.then(
+                    (blob) => setEncodedSize({ getBlob, bytes: blob.size }),
+                    () => { encoding = null; }
+                );
+            }
+            return encoding;
+        };
+        return { ...result, getBlob };
+    }, [rendered, quality]);
+
+    useEffect(() => {
+        if (!output || isGenerating) return undefined;
+        // Give the preview a chance to paint and skip size work for superseded edits.
+        const sizeTimer = window.setTimeout(output.getBlob, SIZE_ENCODE_DELAY_MS);
+        return () => window.clearTimeout(sizeTimer);
+    }, [output, isGenerating]);
 
     const estimate = useMemo(() => {
         if (!sourceImages || sourceImages.length === 0) return null;
@@ -431,8 +435,9 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
         if (binding === 'pixels' && deviceCapped) return t('canvas.scaleDevice');
         return t('canvas.scale');
     })();
+    const outputBytes = output && encodedSize?.getBlob === output.getBlob ? encodedSize.bytes : 0;
     const sizeLabel = output
-        ? [formatBytes(output.bytes), scaleNote].filter(Boolean).join(' · ')
+        ? [formatBytes(outputBytes), scaleNote].filter(Boolean).join(' · ')
         : '';
 
     return (
