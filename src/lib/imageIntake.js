@@ -38,6 +38,124 @@ export const addImageFiles = (existingImages, files, options = {}) => {
     };
 };
 
+export const probeImageUrl = (url) => new Promise((resolve) => {
+    if (typeof Image !== 'function') {
+        resolve(true);
+        return;
+    }
+
+    const image = new Image();
+    const finish = (readable) => {
+        image.onload = null;
+        image.onerror = null;
+        image.src = '';
+        resolve(readable);
+    };
+
+    image.onload = () => finish(image.naturalWidth > 0 && image.naturalHeight > 0);
+    image.onerror = () => finish(false);
+    image.src = url;
+});
+
+export const addReadableImageFiles = async (existingImages, files, options = {}) => {
+    const {
+        maxImages = MAX_IMAGE_COUNT,
+        maxFileBytes = MAX_FILE_BYTES,
+        createUrl = (file) => URL.createObjectURL(file),
+        revokeUrl = (url) => URL.revokeObjectURL(url),
+        createId = createDefaultId,
+        canDecode = probeImageUrl
+    } = options;
+    const sourceFiles = Array.from(files || []);
+    const imageFiles = sourceFiles.filter(isImageFile);
+    const sizeValidFiles = imageFiles.filter((file) => (
+        typeof file.size !== 'number' || file.size <= maxFileBytes
+    ));
+    const availableSlots = Math.max(0, maxImages - existingImages.length);
+    const addedImages = [];
+    const unreadableNames = [];
+    let cursor = 0;
+
+    while (cursor < sizeValidFiles.length && addedImages.length < availableSlots) {
+        const needed = availableSlots - addedImages.length;
+        const batch = sizeValidFiles.slice(cursor, cursor + needed);
+        cursor += batch.length;
+
+        const probed = await Promise.all(batch.map(async (file) => {
+            const url = createUrl(file);
+            let readable = false;
+            try {
+                readable = Boolean(await canDecode(url, file));
+            } catch {
+                readable = false;
+            }
+            if (!readable) {
+                if (url) revokeUrl(url);
+                return { readable: false, name: file?.name || '' };
+            }
+            return {
+                readable: true,
+                image: {
+                    id: createId(file),
+                    file,
+                    url
+                }
+            };
+        }));
+
+        for (const entry of probed) {
+            if (entry.readable) addedImages.push(entry.image);
+            else unreadableNames.push(entry.name);
+        }
+    }
+
+    return {
+        images: [...existingImages, ...addedImages],
+        addedImages,
+        rejected: {
+            nonImage: sourceFiles.length - imageFiles.length,
+            tooLarge: imageFiles.length - sizeValidFiles.length,
+            unreadable: unreadableNames.length,
+            unreadableNames: unreadableNames.filter(Boolean),
+            overLimit: sizeValidFiles.length - cursor
+        }
+    };
+};
+
+export const filterReadableImages = async (images, options = {}) => {
+    const {
+        revokeUrl = (url) => URL.revokeObjectURL(url),
+        canDecode = probeImageUrl
+    } = options;
+
+    const probed = await Promise.all((images || []).map(async (image) => {
+        let readable = false;
+        try {
+            readable = Boolean(await canDecode(image.url, image.file));
+        } catch {
+            readable = false;
+        }
+        if (!readable) {
+            if (image?.url) revokeUrl(image.url);
+            return { readable: false, name: image?.file?.name || '' };
+        }
+        return { readable: true, image };
+    }));
+
+    const readableImages = [];
+    const unreadableNames = [];
+    for (const entry of probed) {
+        if (entry.readable) readableImages.push(entry.image);
+        else unreadableNames.push(entry.name);
+    }
+
+    return {
+        images: readableImages,
+        unreadable: unreadableNames.length,
+        unreadableNames: unreadableNames.filter(Boolean)
+    };
+};
+
 export const releaseImageUrls = (images, revokeUrl = (url) => URL.revokeObjectURL(url)) => {
     images.forEach((image) => {
         if (image?.url) revokeUrl(image.url);

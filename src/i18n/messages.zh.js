@@ -34,6 +34,8 @@ export default {
         notices: {
             nonImage: '{count} 个非图片文件未添加',
             tooLarge: '{count} 张图片超过 {size} MiB，已忽略',
+            unreadable: '{count} 张图片无法读取，已忽略（{names}）',
+            unreadableUnnamed: '{count} 张图片无法读取，已忽略',
             overLimit: '最多保留 {max} 张图片，已忽略 {count} 张'
         }
     },
