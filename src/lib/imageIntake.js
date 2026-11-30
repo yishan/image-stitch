@@ -66,18 +66,22 @@ export const addReadableImageFiles = async (existingImages, files, options = {})
         createId = createDefaultId,
         canDecode = probeImageUrl
     } = options;
+    const getExistingImages = typeof existingImages === 'function'
+        ? existingImages
+        : () => (existingImages || []);
     const sourceFiles = Array.from(files || []);
     const imageFiles = sourceFiles.filter(isImageFile);
     const sizeValidFiles = imageFiles.filter((file) => (
         typeof file.size !== 'number' || file.size <= maxFileBytes
     ));
-    const availableSlots = Math.max(0, maxImages - existingImages.length);
     const addedImages = [];
     const unreadableNames = [];
     let cursor = 0;
 
-    while (cursor < sizeValidFiles.length && addedImages.length < availableSlots) {
+    while (cursor < sizeValidFiles.length) {
+        const availableSlots = Math.max(0, maxImages - getExistingImages().length);
         const needed = availableSlots - addedImages.length;
+        if (needed <= 0) break;
         const batch = sizeValidFiles.slice(cursor, cursor + needed);
         cursor += batch.length;
 
@@ -109,15 +113,23 @@ export const addReadableImageFiles = async (existingImages, files, options = {})
         }
     }
 
+    const latestImages = getExistingImages();
+    const finalAvailableSlots = Math.max(0, maxImages - latestImages.length);
+    const acceptedImages = addedImages.slice(0, finalAvailableSlots);
+    const overflowImages = addedImages.slice(finalAvailableSlots);
+    if (overflowImages.length > 0) {
+        releaseImageUrls(overflowImages, revokeUrl);
+    }
+
     return {
-        images: [...existingImages, ...addedImages],
-        addedImages,
+        images: [...latestImages, ...acceptedImages],
+        addedImages: acceptedImages,
         rejected: {
             nonImage: sourceFiles.length - imageFiles.length,
             tooLarge: imageFiles.length - sizeValidFiles.length,
             unreadable: unreadableNames.length,
             unreadableNames: unreadableNames.filter(Boolean),
-            overLimit: sizeValidFiles.length - cursor
+            overLimit: (sizeValidFiles.length - cursor) + overflowImages.length
         }
     };
 };

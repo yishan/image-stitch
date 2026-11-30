@@ -330,7 +330,7 @@ function App() {
 
     const run = async () => {
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
-      const result = await addReadableImageFiles(imagesRef.current, fileList);
+      const result = await addReadableImageFiles(() => imagesRef.current, fileList);
       if (!mountedRef.current || epoch !== uploadEpochRef.current) {
         releaseImageUrls(result.addedImages);
         return;

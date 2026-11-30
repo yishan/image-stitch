@@ -120,3 +120,71 @@ test('filterReadableImages removes unreadable restored records and revokes their
     assert.equal(result.unreadable, 1);
     assert.deepEqual(result.unreadableNames, ['bad.png']);
 });
+
+test('addReadableImageFiles merges into the latest image state if items are removed or reordered during decode', async () => {
+    const { addReadableImageFiles } = await loadIntakeModule();
+    let currentImages = [
+        { id: 'first', transform: { rotate: 0 } },
+        { id: 'second', transform: { rotate: 0 } },
+        { id: 'third', transform: { rotate: 0 } }
+    ];
+    let finishDecode;
+    const decodeGate = new Promise((resolve) => {
+        finishDecode = resolve;
+    });
+
+    const uploadPromise = addReadableImageFiles(
+        () => currentImages,
+        [{ name: 'appended.png', type: 'image/png', size: 128 }],
+        {
+            createUrl: (file) => `blob:${file.name}`,
+            revokeUrl: () => {},
+            createId: (file) => file.name,
+            canDecode: async () => decodeGate
+        }
+    );
+
+    // Simulate concurrent remove ('first'), reorder ('third' before 'second'), and transform edit while decoding.
+    currentImages = [
+        { id: 'third', transform: { rotate: 90 } },
+        { id: 'second', transform: { rotate: 0 } }
+    ];
+    finishDecode(true);
+
+    const result = await uploadPromise;
+    assert.deepEqual(result.images.map((image) => image.id), ['third', 'second', 'appended.png']);
+    assert.equal(result.images[0].transform.rotate, 90);
+    assert.deepEqual(result.addedImages.map((image) => image.id), ['appended.png']);
+    assert.equal(result.rejected.overLimit, 0);
+});
+
+test('addReadableImageFiles revokes overflow URLs when existing images grow during decode', async () => {
+    const { addReadableImageFiles } = await loadIntakeModule();
+    const revokedUrls = [];
+    let currentImages = Array.from({ length: 5 }, (_, index) => ({ id: `existing-${index}` }));
+    let finishDecode;
+    const decodeGate = new Promise((resolve) => {
+        finishDecode = resolve;
+    });
+
+    const uploadPromise = addReadableImageFiles(
+        () => currentImages,
+        [{ name: 'overflow.png', type: 'image/png', size: 128 }],
+        {
+            createUrl: (file) => `blob:${file.name}`,
+            revokeUrl: (url) => revokedUrls.push(url),
+            createId: (file) => file.name,
+            canDecode: async () => decodeGate
+        }
+    );
+
+    // Simulate redo filling the last slot while decode is still pending.
+    currentImages = Array.from({ length: 6 }, (_, index) => ({ id: `existing-${index}` }));
+    finishDecode(true);
+
+    const result = await uploadPromise;
+    assert.equal(result.images.length, 6);
+    assert.deepEqual(result.addedImages, []);
+    assert.deepEqual(revokedUrls, ['blob:overflow.png']);
+    assert.equal(result.rejected.overLimit, 1);
+});

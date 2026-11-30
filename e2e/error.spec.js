@@ -141,4 +141,61 @@ test.describe('错误路径', () => {
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(page.locator('.notice')).toHaveCount(0);
   });
+
+  test('removing an existing image while an appended upload decodes does not restore it', async ({ page }) => {
+    await page.addInitScript(() => {
+      const NativeImage = window.Image;
+      const held = [];
+      window.__holdDecode = false;
+      window.__heldDecodeCount = 0;
+      window.__releaseHeldDecodes = () => {
+        window.__holdDecode = false;
+        while (held.length > 0) held.shift()();
+      };
+      window.Image = function WrappedImage(...args) {
+        const img = new NativeImage(...args);
+        let onloadHandler = null;
+        Object.defineProperty(img, 'onload', {
+          configurable: true,
+          get: () => onloadHandler,
+          set: (fn) => {
+            onloadHandler = fn;
+            img.addEventListener('load', (event) => {
+              if (!onloadHandler) return;
+              if (window.__holdDecode) {
+                window.__heldDecodeCount += 1;
+                held.push(() => onloadHandler?.call(img, event));
+                return;
+              }
+              onloadHandler.call(img, event);
+            }, { once: true });
+          }
+        });
+        return img;
+      };
+      window.Image.prototype = NativeImage.prototype;
+    });
+
+    await gotoApp(page);
+    await uploadFiles(page, [fixture('screen-1.png'), fixture('screen-2.png')]);
+    await expect(page.locator('.thumb')).toHaveCount(2);
+    await waitForResult(page);
+
+    await page.evaluate(() => {
+      window.__holdDecode = true;
+    });
+    await uploadFiles(page, [fixture('screen-3.png')]);
+    await page.waitForFunction(() => window.__heldDecodeCount > 0);
+
+    await page.getByRole('button', { name: /移除第 1 张图片/ }).click();
+    await expect(page.locator('.thumb')).toHaveCount(1);
+    await expect(page.locator('.thumb img')).toHaveAttribute('alt', /screen-2\.png/);
+
+    await page.evaluate(() => window.__releaseHeldDecodes());
+    await expect(page.locator('.thumb')).toHaveCount(2);
+    await expect(page.locator('.thumb img').nth(0)).toHaveAttribute('alt', /screen-2\.png/);
+    await expect(page.locator('.thumb img').nth(1)).toHaveAttribute('alt', /screen-3\.png/);
+    await waitForResult(page);
+    await expect(page.getByRole('button', { name: '下载 PNG' })).toBeEnabled();
+  });
 });
