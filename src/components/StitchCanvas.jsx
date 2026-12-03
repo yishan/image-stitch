@@ -406,7 +406,7 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
     useEffect(() => {
         const handleKeyDown = (event) => {
             const saveShortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's';
-            if (!saveShortcut || isEditableTarget(event.target)) return;
+            if (!saveShortcut || isEditableTarget(event.target, { allowSelect: true })) return;
             event.preventDefault();
             if (hasResult) handleDownload();
         };
