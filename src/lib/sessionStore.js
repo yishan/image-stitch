@@ -15,8 +15,7 @@ let imageRevision = null;
 let clearGeneration = null;
 let sessionWrites = Promise.resolve();
 const enqueueSessionWrite = (work) => {
-    const generation = clearGeneration;
-    const result = sessionWrites.then(() => work(generation));
+    const result = sessionWrites.then(() => work(clearGeneration));
     sessionWrites = result.catch(() => {});
     return result;
 };

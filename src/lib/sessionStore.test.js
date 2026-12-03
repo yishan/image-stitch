@@ -161,6 +161,16 @@ test('diff saves preserve unchanged rows, order and transforms, and recover afte
             assert.deepEqual(reordered.images.map(({ id, transform }) => [id, transform.rotate]), [['c', 0], ['b', 90], ['a', 0]]);
         });
 
+        await t.test('an image save queued behind this tab’s clear persists', async () => {
+            const clearing = clearSession();
+            const saving = saveSessionImages(rotated.slice(1, 2));
+
+            assert.equal(await clearing, true);
+            assert.equal(await saving, true);
+            const saved = await loadSession();
+            assert.deepEqual(saved.images.map(({ id, transform }) => [id, transform.rotate]), [['b', 90]]);
+        });
+
         await t.test('a clear in another tab fences both saves until the session is loaded again', async () => {
             rows.clear();
             settings.clear();

@@ -126,6 +126,9 @@ test.describe('Session recovery', () => {
         await waitForSessionSaved(page);
         await page.reload();
         await expectThumbnailOrder(page, ['screen-2.png']);
+
+        await openSettings(otherTab);
+        await expect(otherTab.getByTestId('session-status')).toHaveText('无法保存本机会话（浏览器限制）');
       }
     });
   }
