@@ -99,6 +99,34 @@ const restoreImageFile = ({ id, file, transform }) => ({
   transform
 });
 
+const useSessionWrite = (value, signature, save, delay, { enabled, suppressSaveRef, sessionEpochRef, onStart }) => {
+  const [write, setWrite] = useState({ committed: null, pending: false, failed: null });
+  const { committed, pending, failed } = write;
+  const reset = useCallback((committed) => setWrite({ committed, pending: false, failed: null }), []);
+
+  useEffect(() => {
+    if (!enabled || suppressSaveRef.current || pending || signature === committed || value === failed) {
+      return undefined;
+    }
+    const epoch = sessionEpochRef.current;
+    const timer = window.setTimeout(async () => {
+      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) return;
+      onStart();
+      setWrite({ committed, pending: true, failed: null });
+      const saved = await save(value);
+      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) {
+        await clearSession();
+        return;
+      }
+      setWrite({ committed: saved ? signature : committed, pending: false, failed: saved ? null : value });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [value, signature, save, delay, enabled, suppressSaveRef, sessionEpochRef, onStart, committed, pending, failed]);
+
+  const status = pending ? 'saving' : signature === committed ? 'saved' : value === failed ? 'error' : 'saving';
+  return { status, reset };
+};
+
 function App() {
   const { t, locale } = useI18n();
   const [history, setHistory] = useState(() => createHistory({ images: [], settings: DEFAULT_SETTINGS }));
@@ -109,8 +137,6 @@ function App() {
   const themeTimerRef = useRef(null);
   const suppressSaveRef = useRef(false);
   const sessionEpochRef = useRef(0);
-  const savedImagesSignatureRef = useRef(null);
-  const savedSettingsSignatureRef = useRef(null);
   const pendingUploadsRef = useRef([]);
   const [uploadNotices, setUploadNotices] = useState([]);
   const uploadMessage = uploadNotices
@@ -118,10 +144,30 @@ function App() {
     .join(locale === 'zh' ? '；' : '; ');
   const [theme, setTheme] = useState(getInitialTheme);
   const [selectedId, setSelectedId] = useState(null);
-  const [sessionStatus, setSessionStatus] = useState(() => (
+  const [sessionPhase, setSessionPhase] = useState(() => (
     isSessionStorageAvailable() ? 'loading' : 'unavailable'
   ));
   const [sessionReady, setSessionReady] = useState(false);
+  const onSessionWriteStart = useCallback(() => setSessionPhase('idle'), []);
+  const sessionStorageReady = sessionReady && sessionPhase !== 'unavailable';
+  const sessionWrites = {
+    enabled: sessionStorageReady,
+    suppressSaveRef,
+    sessionEpochRef,
+    onStart: onSessionWriteStart
+  };
+  const { status: imageWriteStatus, reset: resetImageWrite } = useSessionWrite(
+    images, imagesSignature(images), saveSessionImages, 500, sessionWrites
+  );
+  const { status: settingsWriteStatus, reset: resetSettingsWrite } = useSessionWrite(
+    settings, JSON.stringify(settings), saveSessionSettings, 350, sessionWrites
+  );
+  let sessionStatus = sessionPhase;
+  if (sessionStorageReady) {
+    if (imageWriteStatus === 'error' || settingsWriteStatus === 'error') sessionStatus = 'error';
+    else if (imageWriteStatus === 'saving' || settingsWriteStatus === 'saving') sessionStatus = 'saving';
+    else if (sessionPhase === 'idle') sessionStatus = 'saved';
+  }
 
   useEffect(() => {
     imagesRef.current = images;
@@ -159,7 +205,7 @@ function App() {
       }
 
       if (!session) {
-        setSessionStatus(isSessionStorageAvailable() ? 'idle' : 'unavailable');
+        setSessionPhase(isSessionStorageAvailable() ? 'idle' : 'unavailable');
         setSessionReady(true);
         return;
       }
@@ -174,14 +220,14 @@ function App() {
 
       imagesRef.current = restoredImages;
       settingsRef.current = restoredSettings;
-      savedImagesSignatureRef.current = imagesSignature(restoredImages);
-      savedSettingsSignatureRef.current = JSON.stringify(restoredSettings);
+      resetImageWrite(imagesSignature(restoredImages));
+      resetSettingsWrite(JSON.stringify(restoredSettings));
       setHistory(resetHistory({ images: restoredImages, settings: restoredSettings }));
-      setSessionStatus('saved');
+      setSessionPhase('idle');
       setSessionReady(true);
     })().catch(() => {
       if (!cancelled) {
-        setSessionStatus(isSessionStorageAvailable() ? 'idle' : 'unavailable');
+        setSessionPhase(isSessionStorageAvailable() ? 'idle' : 'unavailable');
         setSessionReady(true);
       }
     });
@@ -189,7 +235,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [resetImageWrite, resetSettingsWrite]);
 
   // Revoke Object URLs that no history snapshot can reach anymore.
   useEffect(() => {
@@ -211,65 +257,6 @@ function App() {
     if (themeTimerRef.current) window.clearTimeout(themeTimerRef.current);
   }, []);
 
-  // Persist images and settings separately, each with its own debounce.
-  useEffect(() => {
-    if (!sessionReady || suppressSaveRef.current) return undefined;
-    const signature = imagesSignature(images);
-    if (signature === savedImagesSignatureRef.current) {
-        // Undo/redo can return to the last persisted state; markSaving already
-        // set "saving", so restore the saved status without another write.
-        const timer = window.setTimeout(() => {
-            setSessionStatus((previous) => (previous === 'saving' ? 'saved' : previous));
-        }, 0);
-        return () => window.clearTimeout(timer);
-    }
-    const epoch = sessionEpochRef.current;
-
-    const timer = window.setTimeout(async () => {
-      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) return;
-      setSessionStatus((previous) => (previous === 'unavailable' ? previous : 'saving'));
-      const saved = await saveSessionImages(images);
-      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) {
-        await clearSession();
-        return;
-      }
-      if (saved) savedImagesSignatureRef.current = signature;
-      setSessionStatus((previous) => {
-        if (previous === 'unavailable') return previous;
-        return saved ? 'saved' : 'error';
-      });
-    }, 500);
-    return () => window.clearTimeout(timer);
-  }, [images, sessionReady]);
-
-  useEffect(() => {
-    if (!sessionReady || suppressSaveRef.current) return undefined;
-    const signature = JSON.stringify(settings);
-    if (signature === savedSettingsSignatureRef.current) {
-        const timer = window.setTimeout(() => {
-            setSessionStatus((previous) => (previous === 'saving' ? 'saved' : previous));
-        }, 0);
-        return () => window.clearTimeout(timer);
-    }
-    const epoch = sessionEpochRef.current;
-
-    const timer = window.setTimeout(async () => {
-      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) return;
-      setSessionStatus((previous) => (previous === 'unavailable' ? previous : 'saving'));
-      const saved = await saveSessionSettings(settings);
-      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) {
-        await clearSession();
-        return;
-      }
-      if (saved) savedSettingsSignatureRef.current = signature;
-      setSessionStatus((previous) => {
-        if (previous === 'unavailable') return previous;
-        return saved ? 'saved' : 'error';
-      });
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [settings, sessionReady]);
-
   const toggleTheme = () => {
     document.documentElement.classList.add('theme-switching');
     localStorage.setItem('theme', theme === 'light' ? 'dark' : 'light');
@@ -280,17 +267,11 @@ function App() {
     }, 200);
   };
 
-  const markSaving = useCallback(() => {
-    if (suppressSaveRef.current) return;
-    setSessionStatus((previous) => (previous === 'unavailable' ? previous : 'saving'));
-  }, []);
-
   const commit = useCallback((next, options) => {
     imagesRef.current = next.images;
     settingsRef.current = next.settings;
-    markSaving();
     setHistory((previous) => pushHistory(previous, next, options));
-  }, [markSaving]);
+  }, []);
 
   const handleImagesUpload = useCallback((files) => {
     if (pendingUploadsRef.current) {
@@ -357,7 +338,6 @@ function App() {
   }, [commit]);
 
   const handleSettingsChange = useCallback((updater, options = {}) => {
-    markSaving();
     setHistory((previous) => {
       const nextSettings = updater(previous.present.settings);
       return pushHistory(
@@ -366,7 +346,7 @@ function App() {
         options
       );
     });
-  }, [markSaving]);
+  }, []);
 
   const handleResetSettings = useCallback(() => {
     setHistory((previous) => pushHistory(previous, {
@@ -386,19 +366,19 @@ function App() {
   const handleClearSession = useCallback(async () => {
     suppressSaveRef.current = true;
     sessionEpochRef.current += 1;
-    savedImagesSignatureRef.current = imagesSignature([]);
-    savedSettingsSignatureRef.current = JSON.stringify(DEFAULT_SETTINGS);
     const cleared = await clearSession();
     urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
     urlsRef.current.clear();
     imagesRef.current = [];
     settingsRef.current = DEFAULT_SETTINGS;
+    resetImageWrite(imagesSignature([]));
+    resetSettingsWrite(JSON.stringify(DEFAULT_SETTINGS));
     setHistory(resetHistory({ images: [], settings: DEFAULT_SETTINGS }));
     setSelectedId(null);
     setUploadNotices([]);
-    setSessionStatus(cleared ? 'cleared' : 'error');
+    setSessionPhase(cleared ? 'cleared' : 'error');
     suppressSaveRef.current = false;
-  }, []);
+  }, [resetImageWrite, resetSettingsWrite]);
 
   const activeSelectedId = images.some((image) => image.id === selectedId) ? selectedId : null;
 
@@ -409,7 +389,6 @@ function App() {
 
       if (meta && event.key.toLowerCase() === 'z') {
         event.preventDefault();
-        markSaving();
         setHistory((previous) => (event.shiftKey ? redoHistory(previous) : undoHistory(previous)));
         return;
       }
@@ -422,7 +401,7 @@ function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeSelectedId, handleRemoveImage, markSaving]);
+  }, [activeSelectedId, handleRemoveImage]);
 
   useEffect(() => {
     const handlePaste = (event) => {

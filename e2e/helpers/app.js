@@ -117,16 +117,7 @@ export const setRangeWithKeyboard = async (page, label, presses, key = 'ArrowRig
   return slider;
 };
 
-/**
- * Wait until the local session has actually flushed to IndexedDB. The status
- * pill says 已保存到本机 only after a debounced write (images ~500 ms,
- * settings ~350 ms), but it can still show a stale "saved" from the previous
- * change, so wait out one full debounce window and require it to still be
- * saved afterwards.
- */
+/** Wait until the current images and settings are saved to IndexedDB. */
 export const waitForSessionSaved = async (page) => {
-  const status = page.getByTestId('session-status');
-  await expect(status).toHaveText('已保存到本机', { timeout: 20_000 });
-  await page.waitForTimeout(700);
-  await expect(status).toHaveText('已保存到本机', { timeout: 20_000 });
+  await expect(page.getByTestId('session-status')).toHaveText('已保存到本机', { timeout: 20_000 });
 };

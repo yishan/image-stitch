@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   closeSettings,
+  directionGroup,
   fixture,
   gotoApp,
   openSettings,
@@ -57,6 +58,97 @@ const expectThumbnailOrder = async (page, names) => {
 
 test.describe('Session recovery', () => {
   runOnlyIn('desktop-chromium');
+
+  test('reloads both images as soon as the session says it is saved', async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put;
+      window.sessionCommits = [];
+      IDBObjectStore.prototype.put = function (row, ...args) {
+        if (this.name === 'settings' && ['current', 'image-revision'].includes(row.id)) {
+          this.transaction.addEventListener('complete', () => {
+            window.sessionCommits.push({
+              channel: row.id === 'current' ? 'settings' : 'images',
+              ms: Math.round(performance.now() - window.sessionProbeStart)
+            });
+          });
+        }
+        return put.call(this, row, ...args);
+      };
+    });
+    await gotoApp(page);
+    await uploadScreens(page, 1);
+    await openSettings(page);
+    const status = page.getByTestId('session-status');
+    const horizontal = directionGroup(page).getByRole('button', { name: '横向', exact: true });
+    await expect(status).toHaveText('已保存到本机');
+    await expect.poll(() => page.evaluate(() => window.sessionCommits.length)).toBe(2);
+
+    await status.evaluate((node) => {
+      window.sessionCommits = [];
+      window.sessionProbeStart = performance.now();
+      let sawSaving = false;
+      const observer = new MutationObserver(() => {
+        sawSaving ||= node.textContent === '保存中…';
+        if (!sawSaving || node.textContent !== '已保存到本机') return;
+        observer.disconnect();
+        sessionStorage.setItem('saved-status-probe', JSON.stringify({
+          commits: window.sessionCommits,
+          savedAt: Math.round(performance.now() - window.sessionProbeStart)
+        }));
+        location.reload();
+      });
+      observer.observe(node, { childList: true, characterData: true, subtree: true });
+    });
+    // Start both debounces on the same browser task, without a round trip between edits.
+    await horizontal.evaluate((button) => {
+      document.addEventListener('change', () => button.click(), { once: true });
+    });
+    const reloaded = page.waitForEvent('load');
+    await uploadFiles(page, [fixture('screen-2.png')]);
+    await reloaded;
+
+    const probe = await page.evaluate(() => JSON.parse(sessionStorage.getItem('saved-status-probe')));
+    await testInfo.attach('saved-status-timing', { body: JSON.stringify(probe), contentType: 'application/json' });
+    await expect(horizontal).toHaveAttribute('aria-pressed', 'true');
+    await waitForResult(page);
+    await openSettings(page);
+    await page.screenshot({ path: testInfo.outputPath('saved-status-after-reload.png') });
+    await expect.soft(page.locator('.thumb img')).toHaveCount(2, { timeout: 1000 });
+    expect(probe.commits.map(({ channel }) => channel)).toEqual(expect.arrayContaining(['settings', 'images']));
+    await expect(page.getByAltText(/screen-2\.png/)).toBeVisible();
+  });
+
+  test('does not report saved when an in-flight image write has been undone', async ({ page }) => {
+    await gotoApp(page);
+    await uploadScreens(page, 1);
+    await waitForSessionSaved(page);
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      window.imageCommits = 0;
+      IDBObjectStore.prototype.put = function (row, ...args) {
+        const request = put.call(this, row, ...args);
+        if (this.name !== 'settings' || row.id !== 'image-revision') return request;
+        this.transaction.addEventListener('complete', () => window.imageCommits++);
+        if (row.order.length === 2) {
+          let holding = true;
+          window.releaseImageWrite = () => { holding = false; };
+          const keepAlive = () => { this.get(row.id).onsuccess = () => { if (holding) keepAlive(); }; };
+          keepAlive();
+        }
+        return request;
+      };
+    });
+    await uploadFiles(page, [fixture('screen-2.png')]);
+    await expect.poll(() => page.evaluate(() => Boolean(window.releaseImageWrite))).toBe(true);
+    await page.keyboard.press('Control+z');
+    await expectThumbnailOrder(page, ['screen-1.png']);
+    await expect(page.getByTestId('session-status')).toHaveText('保存中…');
+    await page.evaluate(() => window.releaseImageWrite());
+    await waitForSessionSaved(page);
+    expect(await page.evaluate(() => window.imageCommits)).toBe(2);
+    await page.reload();
+    await expectThumbnailOrder(page, ['screen-1.png']);
+  });
 
   test('persists reorder, undo and redo without putting image blobs, including after reload', async ({ page }) => {
     const originalOrder = ['screen-1.png', 'screen-2.png'];
