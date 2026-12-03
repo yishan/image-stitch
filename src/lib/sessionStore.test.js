@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_SESSION_IMAGES, normalizeStoredImages, saveSessionImages, loadSession, clearSession } from './sessionStore.js';
+import { MAX_SESSION_IMAGES, normalizeStoredImages, saveSessionImages, saveSessionSettings, loadSession, clearSession } from './sessionStore.js';
 
 const record = (id, index, blob = { size: 1 }) => ({
     id,
@@ -159,6 +159,25 @@ test('diff saves preserve unchanged rows, order and transforms, and recover afte
             assert.deepEqual(operations, []);
             const reordered = await loadSession();
             assert.deepEqual(reordered.images.map(({ id, transform }) => [id, transform.rotate]), [['c', 0], ['b', 90], ['a', 0]]);
+        });
+
+        await t.test('a clear in another tab fences both saves until the session is loaded again', async () => {
+            rows.clear();
+            settings.clear();
+            const generation = { id: 'clear-generation', value: 'another-tab-clear' };
+            settings.set(generation.id, generation);
+            operations = [];
+
+            assert.equal(await saveSessionImages(rotated), false);
+            assert.equal(await saveSessionSettings({ direction: 'horizontal' }), false);
+            assert.deepEqual(operations, []);
+            assert.equal(rows.size, 0);
+            assert.deepEqual([...settings.values()], [generation]);
+
+            assert.equal(await loadSession(), null);
+            assert.equal(await saveSessionImages(rotated), true);
+            assert.equal(await saveSessionSettings({ direction: 'horizontal' }), true);
+            assert.equal((await loadSession()).settings.direction, 'horizontal');
         });
     } finally {
         globalThis.indexedDB = original;
