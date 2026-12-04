@@ -11,7 +11,9 @@ import { useI18n } from './i18n/index.jsx';
 import {
   MAX_IMAGE_COUNT,
   MAX_FILE_BYTES,
-  addImageFiles,
+  addReadableImageFiles,
+  filterReadableImages,
+  releaseImageUrls,
   removeImage
 } from './lib/imageIntake';
 import {
@@ -88,6 +90,20 @@ const PrivacyIcon = () => (
   </svg>
 );
 
+const MAX_NOTICE_NAMES = 3;
+
+const formatNoticeNames = (names, locale) => {
+  const separator = locale === 'zh' ? '、' : ', ';
+  const shown = names.slice(0, MAX_NOTICE_NAMES).join(separator);
+  return names.length > MAX_NOTICE_NAMES ? `${shown}…` : shown;
+};
+
+const createUnreadableNotice = (count, names = []) => (
+  names.length > 0
+    ? { key: 'app.notices.unreadable', params: { count }, names }
+    : { key: 'app.notices.unreadableUnnamed', params: { count } }
+);
+
 const imagesSignature = (images) => images
   .map((image) => `${image.id}:${JSON.stringify(normalizeTransform(image.transform))}`)
   .join('|');
@@ -112,9 +128,15 @@ function App() {
   const savedImagesSignatureRef = useRef(null);
   const savedSettingsSignatureRef = useRef(null);
   const pendingUploadsRef = useRef([]);
+  const uploadQueueRef = useRef(Promise.resolve());
+  const uploadEpochRef = useRef(0);
+  const mountedRef = useRef(true);
   const [uploadNotices, setUploadNotices] = useState([]);
   const uploadMessage = uploadNotices
-    .map(({ key, params }) => t(key, params))
+    .map(({ key, params, names }) => t(
+      key,
+      names ? { ...params, names: formatNoticeNames(names, locale) } : params
+    ))
     .join(locale === 'zh' ? '；' : '; ');
   const [theme, setTheme] = useState(getInitialTheme);
   const [selectedId, setSelectedId] = useState(null);
@@ -149,14 +171,10 @@ function App() {
   // Restore the local session once (images + settings).
   useEffect(() => {
     let cancelled = false;
-    const restoredUrls = [];
 
     (async () => {
       const session = await loadSession();
-      if (cancelled) {
-        restoredUrls.forEach((url) => URL.revokeObjectURL(url));
-        return;
-      }
+      if (cancelled) return;
 
       if (!session) {
         setSessionStatus(isSessionStorageAvailable() ? 'idle' : 'unavailable');
@@ -164,20 +182,28 @@ function App() {
         return;
       }
 
-      const restoredImages = (session.images || []).map((record) => {
-        const restored = restoreImageFile(record);
-        restoredUrls.push(restored.url);
-        urlsRef.current.add(restored.url);
-        return restored;
-      });
+      const restoredCandidates = (session.images || []).map(restoreImageFile);
+      const {
+        images: restoredImages,
+        unreadable,
+        unreadableNames
+      } = await filterReadableImages(restoredCandidates);
+      if (cancelled) {
+        releaseImageUrls(restoredImages);
+        return;
+      }
+      restoredImages.forEach((image) => urlsRef.current.add(image.url));
       const restoredSettings = session.settings || DEFAULT_SETTINGS;
 
       imagesRef.current = restoredImages;
       settingsRef.current = restoredSettings;
-      savedImagesSignatureRef.current = imagesSignature(restoredImages);
+      savedImagesSignatureRef.current = unreadable > 0 ? null : imagesSignature(restoredImages);
       savedSettingsSignatureRef.current = JSON.stringify(restoredSettings);
       setHistory(resetHistory({ images: restoredImages, settings: restoredSettings }));
-      setSessionStatus('saved');
+      if (unreadable > 0) {
+        setUploadNotices([createUnreadableNotice(unreadable, unreadableNames)]);
+      }
+      setSessionStatus(unreadable > 0 ? 'saving' : 'saved');
       setSessionReady(true);
     })().catch(() => {
       if (!cancelled) {
@@ -205,10 +231,15 @@ function App() {
     }
   }, [history]);
 
-  useEffect(() => () => {
-    urlsRef.current.forEach((url) => URL.revokeObjectURL(url));
-    urlsRef.current.clear();
-    if (themeTimerRef.current) window.clearTimeout(themeTimerRef.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    const urls = urlsRef.current;
+    return () => {
+      mountedRef.current = false;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      urls.clear();
+      if (themeTimerRef.current) window.clearTimeout(themeTimerRef.current);
+    };
   }, []);
 
   // Persist images and settings separately, each with its own debounce.
@@ -292,37 +323,63 @@ function App() {
     setHistory((previous) => pushHistory(previous, next, options));
   }, [markSaving]);
 
+  const processImagesUpload = useCallback((files) => {
+    const fileList = Array.from(files || []);
+    if (fileList.length === 0) return Promise.resolve();
+    const epoch = uploadEpochRef.current;
+
+    const run = async () => {
+      if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
+      const result = await addReadableImageFiles(() => imagesRef.current, fileList);
+      if (!mountedRef.current || epoch !== uploadEpochRef.current) {
+        releaseImageUrls(result.addedImages);
+        return;
+      }
+      result.addedImages.forEach((image) => urlsRef.current.add(image.url));
+
+      if (result.addedImages.length > 0) {
+        commit({ images: ensureImageTransforms(result.images), settings: settingsRef.current });
+      }
+
+      const messages = [];
+      if (result.rejected.nonImage > 0) {
+        messages.push({ key: 'app.notices.nonImage', params: { count: result.rejected.nonImage } });
+      }
+      if (result.rejected.tooLarge > 0) {
+        messages.push({ key: 'app.notices.tooLarge', params: {
+          count: result.rejected.tooLarge,
+          size: MAX_FILE_BYTES / (1024 * 1024)
+        } });
+      }
+      if (result.rejected.unreadable > 0) {
+        messages.push(createUnreadableNotice(
+          result.rejected.unreadable,
+          result.rejected.unreadableNames
+        ));
+      }
+      if (result.rejected.overLimit > 0) {
+        messages.push({ key: 'app.notices.overLimit', params: {
+          max: MAX_IMAGE_COUNT,
+          count: result.rejected.overLimit
+        } });
+      }
+      setUploadNotices(messages);
+    };
+
+    const next = uploadQueueRef.current.then(run, run);
+    uploadQueueRef.current = next.catch(() => {});
+    return next;
+  }, [commit]);
+
   const handleImagesUpload = useCallback((files) => {
+    const fileList = Array.from(files || []);
     if (pendingUploadsRef.current) {
-      pendingUploadsRef.current.push(files);
+      pendingUploadsRef.current.push(fileList);
       return;
     }
 
-    const result = addImageFiles(imagesRef.current, files);
-    result.addedImages.forEach((image) => urlsRef.current.add(image.url));
-
-    if (result.addedImages.length > 0) {
-      commit({ images: ensureImageTransforms(result.images), settings: settingsRef.current });
-    }
-
-    const messages = [];
-    if (result.rejected.nonImage > 0) {
-      messages.push({ key: 'app.notices.nonImage', params: { count: result.rejected.nonImage } });
-    }
-    if (result.rejected.tooLarge > 0) {
-      messages.push({ key: 'app.notices.tooLarge', params: {
-        count: result.rejected.tooLarge,
-        size: MAX_FILE_BYTES / (1024 * 1024)
-      } });
-    }
-    if (result.rejected.overLimit > 0) {
-      messages.push({ key: 'app.notices.overLimit', params: {
-        max: MAX_IMAGE_COUNT,
-        count: result.rejected.overLimit
-      } });
-    }
-    setUploadNotices(messages);
-  }, [commit]);
+    processImagesUpload(fileList);
+  }, [processImagesUpload]);
 
   useEffect(() => {
     if (!sessionReady || !pendingUploadsRef.current) return;
@@ -340,6 +397,7 @@ function App() {
   }, [commit]);
 
   const handleReset = useCallback(() => {
+    uploadEpochRef.current += 1;
     commit({ images: [], settings: settingsRef.current });
     setSelectedId(null);
     setUploadNotices([]);
@@ -384,6 +442,7 @@ function App() {
   }, [commit]);
 
   const handleClearSession = useCallback(async () => {
+    uploadEpochRef.current += 1;
     suppressSaveRef.current = true;
     sessionEpochRef.current += 1;
     savedImagesSignatureRef.current = imagesSignature([]);

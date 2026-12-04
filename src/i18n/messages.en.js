@@ -34,6 +34,8 @@ export default {
         notices: {
             nonImage: '{count} non-image file(s) skipped',
             tooLarge: '{count} image(s) over {size} MiB skipped',
+            unreadable: '{count} unreadable image(s) skipped ({names})',
+            unreadableUnnamed: '{count} unreadable image(s) skipped',
             overLimit: 'Limit is {max} images; {count} skipped'
         }
     },
