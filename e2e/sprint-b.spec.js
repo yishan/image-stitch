@@ -115,6 +115,33 @@ test.describe('Sprint B · 每图旋转/翻转/填充', () => {
     await expect(dims.nth(1)).toHaveText('1600×500');
     await expect(note).toHaveCount(0);
   });
+
+  test('低分辨率提示随填满方式与布局模式实时匹配实际导出行为', async ({ page }) => {
+    await gotoApp(page);
+    await uploadFiles(page, [fixture('wide-1200x400.png'), fixture('screen-1.png')]);
+    await expect(page.locator('.thumb')).toHaveCount(2);
+    await expectResultSize(page, 1200, 2000);
+
+    const note = page.locator('.preview-note');
+    await expect(note).toHaveText('1 张图片分辨率偏小，将保持原始尺寸居中（不放大）');
+
+    await selectThumb(page, 1);
+    await fitGroup(page).getByRole('button', { name: '填满' }).click();
+    await expectResultSize(page, 1200, 4240);
+    await expect(note).toHaveText('1 张图片分辨率偏小，将按「填满」放大');
+
+    await chooseDirection(page, '横向');
+    await expect(note).toHaveText('1 张图片分辨率偏小，将保持原始尺寸居中（不放大）');
+    await selectThumb(page, 0);
+    await fitGroup(page).getByRole('button', { name: '填满' }).click();
+    await expect(note).toHaveText('1 张图片分辨率偏小，将按「填满」放大');
+
+    await chooseDirection(page, '网格');
+    await expect(note).toHaveText('1 张图片分辨率偏小，将保持原始尺寸居中（不放大）');
+
+    await page.getByLabel('网格布局').selectOption('2x2');
+    await expect(note).toHaveText('2 张图片分辨率偏小，将按「填满」放大');
+  });
 });
 
 test.describe('Sprint B · 网格预设', () => {
@@ -346,8 +373,10 @@ test.describe('Sprint B · 焦点缩放', () => {
     await fitGroup(page).getByRole('button', { name: '填满' }).click();
 
     const zoom = page.getByLabel('图片缩放');
+    const note = page.locator('.preview-note');
     await expect(zoom).toBeVisible();
     await expect(zoom).toHaveValue('1');
+    await expect(note).toHaveCount(0);
 
     await zoom.evaluate((input) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -357,14 +386,17 @@ test.describe('Sprint B · 焦点缩放', () => {
     });
 
     await expect(page.locator('.focus-editor__zoom-value')).toHaveText('200%');
+    await expect(note).toHaveText('1 张图片分辨率偏小，将按「填满」放大');
     await expectResultSize(page, 1000, 1000);
 
     await zoom.focus();
     await page.keyboard.press('Control+z');
     await expect(zoom).toHaveValue('1');
     await expect(page.locator('.focus-editor__zoom-value')).toHaveText('100%');
+    await expect(note).toHaveCount(0);
     await page.keyboard.press('Control+Shift+z');
     await expect(zoom).toHaveValue('2');
+    await expect(note).toHaveText('1 张图片分辨率偏小，将按「填满」放大');
     await page.locator('body').click({ position: { x: 5, y: 5 } });
 
     await waitForSessionSaved(page);

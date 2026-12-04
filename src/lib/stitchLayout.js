@@ -442,3 +442,61 @@ export const createStitchPlan = (loadedImages, settings = {}) => {
 
     return { totalWidth, totalHeight, placements, seamShadows, gap, margin };
 };
+
+/**
+ * Count low-resolution images that stay centred at their original size versus
+ * those enlarged by `cover` fit, matching the geometry used by export.
+ */
+export const getResolutionSummary = (loadedImages, { direction = 'vertical', gridPreset = 'auto' } = {}) => {
+    if (!loadedImages || loadedImages.length === 0) {
+        return { centered: 0, upscaled: 0 };
+    }
+
+    const items = normalizeItems(loadedImages).filter((item) => item.width > 0 && item.height > 0);
+    if (items.length === 0) {
+        return { centered: 0, upscaled: 0 };
+    }
+    let centered = 0;
+    let upscaled = 0;
+
+    if (direction === 'collage' && gridPreset !== 'auto') {
+        const plan = createGridPlan(items, { preset: gridPreset, gap: 0, margin: 0 });
+        plan.placements.forEach((placement, index) => {
+            const item = items[index];
+            if (!item) return;
+            if (item.transform.fit === 'cover') {
+                const baseScale = Math.max(placement.width / item.width, placement.height / item.height);
+                const scale = baseScale * (placement.zoom ?? 1);
+                if (scale > 1 + 1e-6) upscaled += 1;
+            } else if (item.width < placement.width && item.height < placement.height) {
+                centered += 1;
+            }
+        });
+        return { centered, upscaled };
+    }
+
+    if (direction === 'collage') {
+        const splitIndex = items.length === 4 ? 2 : 3;
+        const rows = [items.slice(0, splitIndex), items.slice(splitIndex, splitIndex * 2)];
+        rows.forEach((row) => {
+            const rowHeight = maxOf(row, 'height');
+            row.forEach((item) => {
+                if (item.height < rowHeight) centered += 1;
+            });
+        });
+        return { centered, upscaled };
+    }
+
+    const crossAxis = direction === 'horizontal' ? 'height' : 'width';
+    const maxCrossSize = maxOf(items, crossAxis);
+    items.forEach((item) => {
+        if (item[crossAxis] >= maxCrossSize) return;
+        if (item.transform.fit === 'cover') {
+            upscaled += 1;
+        } else {
+            centered += 1;
+        }
+    });
+
+    return { centered, upscaled };
+};

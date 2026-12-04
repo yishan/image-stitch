@@ -81,6 +81,38 @@ test.describe('Sprint A · 快捷键与撤销', () => {
     expect(download.suggestedFilename()).toMatch(/\.png$/);
     expect(await download.failure()).toBeNull();
   });
+
+  test('Control+S 在网格布局选择框聚焦时下载', async ({ page }) => {
+    await gotoApp(page);
+    await uploadScreens(page, 3);
+    await chooseDirection(page, '网格');
+
+    const preset = page.getByLabel('网格布局');
+    await preset.selectOption('1+2');
+    await preset.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(preset).toHaveValue('1+3');
+    await expect(page.getByRole('button', { name: '下载 PNG' })).toBeEnabled();
+    await expect(preset).toBeFocused();
+
+    await page.evaluate(() => {
+      const observeSave = (event) => {
+        if (!event.ctrlKey || event.key.toLowerCase() !== 's') return;
+        window.gridSaveEvent = event;
+        window.removeEventListener('keydown', observeSave);
+      };
+      window.addEventListener('keydown', observeSave);
+    });
+
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 5000 }),
+      page.keyboard.press('Control+s').then(async () => {
+        expect.soft(await page.evaluate(() => window.gridSaveEvent?.defaultPrevented)).toBe(true);
+      })
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^stitch-collage-.*\.png$/);
+    expect(await download.failure()).toBeNull();
+  });
 });
 
 test.describe('Sprint A · 长图预览适应', () => {

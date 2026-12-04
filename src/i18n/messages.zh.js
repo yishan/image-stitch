@@ -34,6 +34,8 @@ export default {
         notices: {
             nonImage: '{count} 个非图片文件未添加',
             tooLarge: '{count} 张图片超过 {size} MiB，已忽略',
+            unreadable: '{count} 张图片无法读取，已忽略（{names}）',
+            unreadableUnnamed: '{count} 张图片无法读取，已忽略',
             overLimit: '最多保留 {max} 张图片，已忽略 {count} 张'
         }
     },
@@ -54,6 +56,8 @@ export default {
         clearConfirm: '确定清空所有已选图片吗？此操作无法撤销。',
         hint: '拖动右下角手柄调整顺序',
         small: '{count} 张图片分辨率偏小，将保持原始尺寸居中（不放大）',
+        smallUpscaled: '{count} 张图片分辨率偏小，将按「填满」放大',
+        smallMixed: '{centered} 张图片分辨率偏小将保持原始尺寸居中，{upscaled} 张将按「填满」放大',
         itemAria: '第 {index} 张图片',
         imageAlt: '第 {index} 张图片：{name}',
         imageFallback: '图片 {index}',

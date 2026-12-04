@@ -7,14 +7,16 @@ const IMAGE_STORE = 'images';
 const SETTINGS_STORE = 'settings';
 const SETTINGS_KEY = 'current';
 const IMAGE_REVISION_KEY = 'image-revision';
+const CLEAR_GENERATION_KEY = 'clear-generation';
 export const MAX_SESSION_IMAGES = 6;
 
 let imageSnapshot = null;
 let imageRevision = null;
-let imageWrites = Promise.resolve();
-const enqueueImageWrite = (work) => {
-    const result = imageWrites.then(work);
-    imageWrites = result.catch(() => {});
+let clearGeneration = null;
+let sessionWrites = Promise.resolve();
+const enqueueSessionWrite = (work) => {
+    const result = sessionWrites.then(() => work(clearGeneration));
+    sessionWrites = result.catch(() => {});
     return result;
 };
 
@@ -87,7 +89,7 @@ export const normalizeStoredImages = (records, order) => {
         }));
 };
 
-export const saveSessionImages = (images) => enqueueImageWrite(async () => {
+export const saveSessionImages = (images) => enqueueSessionWrite(async (generation) => {
     try {
         return await withDatabase(async (database) => {
             const transaction = database.transaction([IMAGE_STORE, SETTINGS_STORE], 'readwrite');
@@ -95,7 +97,14 @@ export const saveSessionImages = (images) => enqueueImageWrite(async () => {
             const settingsStore = transaction.objectStore(SETTINGS_STORE);
             const nextSnapshot = new Map();
             const done = transactionDone(transaction);
-            const revisionRecord = await requestToPromise(settingsStore.get(IMAGE_REVISION_KEY));
+            const [generationRecord, revisionRecord] = await Promise.all([
+                requestToPromise(settingsStore.get(CLEAR_GENERATION_KEY)),
+                requestToPromise(settingsStore.get(IMAGE_REVISION_KEY))
+            ]);
+            if ((generationRecord?.value ?? null) !== generation) {
+                await done;
+                return false;
+            }
             if ((revisionRecord?.value ?? null) !== imageRevision) imageSnapshot = null;
             const nextRevision = crypto.randomUUID();
             if (!imageSnapshot) store.clear();
@@ -129,31 +138,39 @@ export const saveSessionImages = (images) => enqueueImageWrite(async () => {
     }
 });
 
-export const saveSessionSettings = async (settings) => {
+export const saveSessionSettings = (settings) => enqueueSessionWrite(async (generation) => {
     try {
         return await withDatabase(async (database) => {
             const transaction = database.transaction(SETTINGS_STORE, 'readwrite');
-            transaction.objectStore(SETTINGS_STORE).put({
+            const store = transaction.objectStore(SETTINGS_STORE);
+            const done = transactionDone(transaction);
+            const generationRecord = await requestToPromise(store.get(CLEAR_GENERATION_KEY));
+            if ((generationRecord?.value ?? null) !== generation) {
+                await done;
+                return false;
+            }
+            store.put({
                 id: SETTINGS_KEY,
                 value: sanitizeSettings(settings)
             });
-            await transactionDone(transaction);
+            await done;
             return true;
         }) === true;
     } catch {
         return false;
     }
-};
+});
 
 export const loadSession = async () => {
     try {
         return await withDatabase(async (database) => {
             const transaction = database.transaction([IMAGE_STORE, SETTINGS_STORE], 'readonly');
             const settingsStore = transaction.objectStore(SETTINGS_STORE);
-            const [records, revisionRecord, settingsRecord] = await Promise.all([
+            const [records, revisionRecord, settingsRecord, generationRecord] = await Promise.all([
                 requestToPromise(transaction.objectStore(IMAGE_STORE).getAll()),
                 requestToPromise(settingsStore.get(IMAGE_REVISION_KEY)),
-                requestToPromise(settingsStore.get(SETTINGS_KEY))
+                requestToPromise(settingsStore.get(SETTINGS_KEY)),
+                requestToPromise(settingsStore.get(CLEAR_GENERATION_KEY))
             ]);
             const images = normalizeStoredImages(records, revisionRecord?.order).map((record) => ({
                 ...record,
@@ -161,6 +178,7 @@ export const loadSession = async () => {
             }));
             imageSnapshot = new Map(images.map(({ id, file }) => [id, file]));
             imageRevision = revisionRecord?.value ?? null;
+            clearGeneration = generationRecord?.value ?? null;
             const hasSettings = Boolean(settingsRecord?.value);
             if (images.length === 0 && !hasSettings) return null;
             return {
@@ -173,15 +191,19 @@ export const loadSession = async () => {
     }
 };
 
-export const clearSession = () => enqueueImageWrite(async () => {
+export const clearSession = () => enqueueSessionWrite(async () => {
     imageSnapshot = null;
     imageRevision = null;
     try {
         return await withDatabase(async (database) => {
             const transaction = database.transaction([IMAGE_STORE, SETTINGS_STORE], 'readwrite');
+            const settingsStore = transaction.objectStore(SETTINGS_STORE);
+            const nextGeneration = crypto.randomUUID();
             transaction.objectStore(IMAGE_STORE).clear();
-            transaction.objectStore(SETTINGS_STORE).clear();
+            settingsStore.clear();
+            settingsStore.put({ id: CLEAR_GENERATION_KEY, value: nextGeneration });
             await transactionDone(transaction);
+            clearGeneration = nextGeneration;
             return true;
         }) === true;
     } catch {

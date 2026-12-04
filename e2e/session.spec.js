@@ -99,9 +99,14 @@ test.describe('Session recovery', () => {
       });
       observer.observe(node, { childList: true, characterData: true, subtree: true });
     });
-    // Start both debounces on the same browser task, without a round trip between edits.
+    // Switch layouts as soon as the newly decoded image appears, without a round trip.
     await horizontal.evaluate((button) => {
-      document.addEventListener('change', () => button.click(), { once: true });
+      const observer = new MutationObserver(() => {
+        if (document.querySelectorAll('.thumb img').length !== 2) return;
+        observer.disconnect();
+        button.click();
+      });
+      observer.observe(document.querySelector('.rail-stack'), { childList: true, subtree: true });
     });
     const reloaded = page.waitForEvent('load');
     await uploadFiles(page, [fixture('screen-2.png')]);
@@ -149,6 +154,81 @@ test.describe('Session recovery', () => {
     await page.reload();
     await expectThumbnailOrder(page, ['screen-1.png']);
   });
+
+  for (const pendingSave of [false, true]) {
+    test(`stays cleared after reload with ${pendingSave ? 'a pending' : 'no pending'} save in another tab`, async ({ page, context }, testInfo) => {
+      await page.addInitScript(() => {
+        const getAll = IDBObjectStore.prototype.getAll;
+        IDBObjectStore.prototype.getAll = function (...args) {
+          const request = getAll.apply(this, args);
+          if (this.name === 'images') request.addEventListener('success', () => {
+            window.restoredImageCount = request.result.length;
+          });
+          return request;
+        };
+      });
+      await gotoApp(page);
+      await uploadScreens(page, 1);
+      await waitForSessionSaved(page);
+      await openSettings(page);
+
+      const otherTab = await context.newPage();
+      await otherTab.addInitScript(() => {
+        const transaction = IDBDatabase.prototype.transaction;
+        window.completedImageWrites = 0;
+        IDBDatabase.prototype.transaction = function (stores, mode, ...args) {
+          const tx = transaction.call(this, stores, mode, ...args);
+          if (mode === 'readwrite' && tx.objectStoreNames.contains('images')) {
+            tx.addEventListener('complete', () => { window.completedImageWrites += 1; });
+          }
+          return tx;
+        };
+      });
+      await gotoApp(otherTab);
+      await expectThumbnailOrder(otherTab, ['screen-1.png']);
+      if (pendingSave) await otherTab.locator('.thumb img').click();
+      const time = new Date();
+      await otherTab.clock.install({ time });
+      await otherTab.clock.pauseAt(new Date(time.getTime() + 1000));
+
+      const completedWrites = () => otherTab.evaluate(() => window.completedImageWrites);
+      if (pendingSave) {
+        await otherTab.getByRole('button', { name: '旋转 90°', exact: true }).press('Enter');
+        await expect(otherTab.locator('.thumb img')).toHaveAttribute('style', /rotate\(90deg\)/);
+      }
+      expect(await completedWrites()).toBe(0);
+      await page.getByRole('button', { name: '清除本机会话' }).click();
+      await expectThumbnailOrder(page, []);
+
+      await otherTab.clock.runFor(600);
+      if (pendingSave) await expect.poll(completedWrites).toBe(1);
+      else expect(await completedWrites()).toBe(0);
+      await otherTab.clock.resume();
+
+      await page.bringToFront();
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => window.restoredImageCount)).toBeDefined();
+      const restoredImageCount = await page.evaluate(() => window.restoredImageCount);
+      if (restoredImageCount > 0) {
+        await expectThumbnailOrder(page, ['screen-1.png']);
+        await expect(page.locator('.thumb img')).toHaveAttribute('style', /rotate\(90deg\)/);
+        await waitForResult(page);
+      }
+      if (pendingSave) await page.screenshot({ path: testInfo.outputPath('cleared-session-reload.png') });
+      await expectThumbnailOrder(page, []);
+      expect(restoredImageCount).toBe(0);
+
+      if (pendingSave) {
+        await uploadFiles(page, [fixture('screen-2.png')]);
+        await waitForSessionSaved(page);
+        await page.reload();
+        await expectThumbnailOrder(page, ['screen-2.png']);
+
+        await openSettings(otherTab);
+        await expect(otherTab.getByTestId('session-status')).toHaveText('无法保存本机会话（浏览器限制）');
+      }
+    });
+  }
 
   test('persists reorder, undo and redo without putting image blobs, including after reload', async ({ page }) => {
     const originalOrder = ['screen-1.png', 'screen-2.png'];

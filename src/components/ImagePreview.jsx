@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { getRotatedDimensions, normalizeTransform } from '../lib/imageTransform.js';
+import { getResolutionSummary } from '../lib/stitchLayout.js';
 import { useI18n } from '../i18n/index.jsx';
 import ImageAdjustments from './ImageAdjustments.jsx';
 import {
@@ -144,12 +145,23 @@ const ImagePreview = ({ images, max = 6, direction = 'vertical', gridPreset = 'a
         effectiveDimensions[image.id] = getRotatedDimensions(natural.width, natural.height, rotate);
     }
 
-    const crossAxis = direction === 'vertical' ? 'width' : 'height';
-    const crossSizes = images.map((image) => effectiveDimensions[image.id]?.[crossAxis]).filter(Boolean);
-    const maxCrossSize = crossSizes.length > 0 ? Math.max(...crossSizes) : 0;
-    const smallerCount = maxCrossSize > 0
-        ? images.filter((image) => effectiveDimensions[image.id] && effectiveDimensions[image.id][crossAxis] < maxCrossSize).length
-        : 0;
+    const loadedItems = images
+        .filter((image) => dimensions[image.id])
+        .map((image) => ({
+            image: dimensions[image.id],
+            transform: image.transform
+        }));
+    const { centered: centeredSmallCount, upscaled: upscaledSmallCount } = getResolutionSummary(
+        loadedItems,
+        { direction, gridPreset }
+    );
+    const resolutionNote = centeredSmallCount > 0 && upscaledSmallCount > 0
+        ? t('preview.smallMixed', { centered: centeredSmallCount, upscaled: upscaledSmallCount })
+        : centeredSmallCount > 0
+            ? t('preview.small', { count: centeredSmallCount })
+            : upscaledSmallCount > 0
+                ? t('preview.smallUpscaled', { count: upscaledSmallCount })
+                : null;
 
     const selectedIndex = images.findIndex((image) => image.id === selectedId);
     const selectedImage = selectedIndex >= 0 ? images[selectedIndex] : null;
@@ -189,9 +201,9 @@ const ImagePreview = ({ images, max = 6, direction = 'vertical', gridPreset = 'a
                 </button>
             </div>
             <p className="preview-hint">{t('preview.hint')}</p>
-            {smallerCount > 0 && (
+            {resolutionNote && (
                 <p className="preview-note">
-                    {t('preview.small', { count: smallerCount })}
+                    {resolutionNote}
                 </p>
             )}
             <DndContext
