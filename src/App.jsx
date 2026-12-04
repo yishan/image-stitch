@@ -260,10 +260,7 @@ function App() {
       if (suppressSaveRef.current || epoch !== sessionEpochRef.current) return;
       setSessionStatus((previous) => (previous === 'unavailable' ? previous : 'saving'));
       const saved = await saveSessionImages(images);
-      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) {
-        await clearSession();
-        return;
-      }
+      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) return;
       if (saved) savedImagesSignatureRef.current = signature;
       setSessionStatus((previous) => {
         if (previous === 'unavailable') return previous;
@@ -288,10 +285,7 @@ function App() {
       if (suppressSaveRef.current || epoch !== sessionEpochRef.current) return;
       setSessionStatus((previous) => (previous === 'unavailable' ? previous : 'saving'));
       const saved = await saveSessionSettings(settings);
-      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) {
-        await clearSession();
-        return;
-      }
+      if (suppressSaveRef.current || epoch !== sessionEpochRef.current) return;
       if (saved) savedSettingsSignatureRef.current = signature;
       setSessionStatus((previous) => {
         if (previous === 'unavailable') return previous;
