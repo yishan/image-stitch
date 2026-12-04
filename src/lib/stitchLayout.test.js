@@ -365,3 +365,83 @@ test('only fixed grid placements carry a zoom value', async () => {
     const vertical = createStitchPlan([zoomed], { direction: 'vertical' });
     assert.equal(vertical.placements[0].zoom, 1);
 });
+
+test('getResolutionSummary distinguishes centred contain vs upscaled cover across layouts', async () => {
+    const { getResolutionSummary } = await loadLayoutModule();
+    const wide = { width: 1200, height: 400 };
+    const medium = { width: 600, height: 900 };
+    const tall = { width: 500, height: 1600 };
+
+    // Vertical: contain keeps narrow images centred; cover enlarges them to max width.
+    assert.deepEqual(
+        getResolutionSummary([wide, tall], { direction: 'vertical' }),
+        { centered: 1, upscaled: 0 }
+    );
+    assert.deepEqual(
+        getResolutionSummary([wide, { ...tall, transform: { fit: 'cover' } }], { direction: 'vertical' }),
+        { centered: 0, upscaled: 1 }
+    );
+    assert.deepEqual(
+        getResolutionSummary([wide, medium, { ...tall, transform: { fit: 'cover' } }], { direction: 'vertical' }),
+        { centered: 1, upscaled: 1 }
+    );
+
+    // Horizontal: compares rotated heights; cover enlarges short images to max height.
+    assert.deepEqual(
+        getResolutionSummary([wide, tall], { direction: 'horizontal' }),
+        { centered: 1, upscaled: 0 }
+    );
+    assert.deepEqual(
+        getResolutionSummary([{ ...wide, transform: { fit: 'cover' } }, tall], { direction: 'horizontal' }),
+        { centered: 0, upscaled: 1 }
+    );
+
+    // Rotation swaps axes before comparison.
+    assert.deepEqual(
+        getResolutionSummary(
+            [{ ...tall, transform: { rotate: 90 } }, { ...tall, transform: { fit: 'cover' } }],
+            { direction: 'vertical' }
+        ),
+        { centered: 0, upscaled: 1 }
+    );
+
+    // Auto grid ignores cover and keeps every image at original size within its row.
+    assert.deepEqual(
+        getResolutionSummary(
+            [{ ...wide, transform: { fit: 'cover' } }, tall],
+            { direction: 'collage', gridPreset: 'auto' }
+        ),
+        { centered: 1, upscaled: 0 }
+    );
+
+    // Fixed 2x2 grid: cells are 1200x1200; cover upscales both 1200x400 and 500x1600,
+    // while contain centres 600x900 (strictly smaller on both axes) without upscaling.
+    assert.deepEqual(
+        getResolutionSummary(
+            [{ ...wide, transform: { fit: 'cover' } }, { ...tall, transform: { fit: 'cover' } }],
+            { direction: 'collage', gridPreset: '2x2' }
+        ),
+        { centered: 0, upscaled: 2 }
+    );
+    assert.deepEqual(
+        getResolutionSummary([wide, medium], { direction: 'collage', gridPreset: '2x2' }),
+        { centered: 1, upscaled: 0 }
+    );
+
+    // Fixed-grid Cover zoom enlarges even when baseScale is 1.
+    const square = { width: 1000, height: 1000 };
+    assert.deepEqual(
+        getResolutionSummary(
+            [{ ...square, transform: { fit: 'cover', zoom: 1 } }, square],
+            { direction: 'collage', gridPreset: '2x2' }
+        ),
+        { centered: 0, upscaled: 0 }
+    );
+    assert.deepEqual(
+        getResolutionSummary(
+            [{ ...square, transform: { fit: 'cover', zoom: 2 } }, square],
+            { direction: 'collage', gridPreset: '2x2' }
+        ),
+        { centered: 0, upscaled: 1 }
+    );
+});

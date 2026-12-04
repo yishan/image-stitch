@@ -56,6 +56,8 @@ export default {
         clearConfirm: '确定清空所有已选图片吗？此操作无法撤销。',
         hint: '拖动右下角手柄调整顺序',
         small: '{count} 张图片分辨率偏小，将保持原始尺寸居中（不放大）',
+        smallUpscaled: '{count} 张图片分辨率偏小，将按「填满」放大',
+        smallMixed: '{centered} 张图片分辨率偏小将保持原始尺寸居中，{upscaled} 张将按「填满」放大',
         itemAria: '第 {index} 张图片',
         imageAlt: '第 {index} 张图片：{name}',
         imageFallback: '图片 {index}',

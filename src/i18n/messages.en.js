@@ -56,6 +56,8 @@ export default {
         clearConfirm: 'Clear all selected images? This cannot be undone.',
         hint: 'Drag the handle at the bottom right to reorder',
         small: '{count} low-resolution image(s) stay centred at their original size',
+        smallUpscaled: '{count} low-resolution image(s) will be enlarged to fill',
+        smallMixed: '{centered} low-resolution image(s) stay at original size; {upscaled} enlarged to fill',
         itemAria: 'Image {index}',
         imageAlt: 'Image {index}: {name}',
         imageFallback: 'Image {index}',
