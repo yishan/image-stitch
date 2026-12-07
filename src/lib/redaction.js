@@ -65,6 +65,7 @@ export const applyRedactions = (canvas, redactions, options = {}) => {
 
         ctx.save();
         ctx.imageSmoothingEnabled = false;
+        ctx.clearRect(x, y, width, height);
         ctx.drawImage(tile, 0, 0, columns, rows, x, y, width, height);
         ctx.restore();
     });

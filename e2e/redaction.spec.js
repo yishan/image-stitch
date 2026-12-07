@@ -4,6 +4,7 @@ import {
   expectResultSize,
   gotoApp,
   runOnlyIn,
+  uploadFiles,
   uploadScreens,
   waitForResult
 } from './helpers/app.js';
@@ -214,6 +215,68 @@ test.describe('X4 · 本地打码', () => {
       ).data).slice(0, 3);
     });
     expect(pixel).toEqual([255, 0, 0]);
+  });
+
+  test('mosaic on a transparent PNG replaces every original pixel in the selection', async ({ page }) => {
+    await gotoApp(page);
+    // 400×240 transparent PNG with 2 px opaque red bars every 7 px, so some
+    // mosaic cells sample a bar and others sample transparency.
+    const png = await page.evaluate(async () => {
+      const canvas = new OffscreenCanvas(400, 240);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#db203b';
+      for (let x = 0; x < canvas.width; x += 7) ctx.fillRect(x, 0, 2, canvas.height);
+      const blob = await canvas.convertToBlob({ type: 'image/png' });
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    });
+    await uploadFiles(page, { name: 'bars.png', mimeType: 'image/png', buffer: Buffer.from(png) });
+    await expectResultSize(page, 400, 240);
+
+    const readPixels = (source) => page.evaluate(async (bytes) => {
+      const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      return Array.from(ctx.getImageData(0, 0, image.width, image.height).data);
+    }, Array.from(source));
+    const original = await readPixels((await downloadAndRead(page, '下载 PNG')).bytes);
+
+    // Select output pixels (80,60)-(320,180): 240×120 px in 10 px mosaic cells.
+    await page.getByRole('button', { name: /^打码/ }).click();
+    const imageBox = await page.locator('canvas.result-image').boundingBox();
+    const moveToOutputPixel = (x, y) => page.mouse.move(
+      imageBox.x + x / 400 * imageBox.width,
+      imageBox.y + y / 240 * imageBox.height
+    );
+    await moveToOutputPixel(80.5, 60.5);
+    await page.mouse.down();
+    await moveToOutputPixel(319.5, 179.5);
+    await page.mouse.up();
+    await expect(page.getByRole('button', { name: '打码（1）' })).toBeVisible();
+    await waitForResult(page);
+    const masked = await readPixels((await downloadAndRead(page, '下载 PNG')).bytes);
+
+    const pixel = (data, x, y) => data.slice((y * 400 + x) * 4, (y * 400 + x) * 4 + 4).join(',');
+    const inside = (x, y) => x >= 80 && x < 320 && y >= 60 && y < 180;
+    const mixedCells = [];
+    for (let cellY = 60; cellY < 180; cellY += 10) {
+      for (let cellX = 80; cellX < 320; cellX += 10) {
+        const colours = new Set();
+        for (let y = cellY; y < cellY + 10; y += 1) {
+          for (let x = cellX; x < cellX + 10; x += 1) colours.add(pixel(masked, x, y));
+        }
+        if (colours.size > 1) mixedCells.push(`${cellX},${cellY}`);
+      }
+    }
+    let changedOutside = 0;
+    for (let y = 0; y < 240; y += 1) {
+      for (let x = 0; x < 400; x += 1) {
+        if (!inside(x, y) && pixel(masked, x, y) !== pixel(original, x, y)) changedOutside += 1;
+      }
+    }
+
+    expect(mixedCells).toEqual([]);
+    expect(changedOutside).toBe(0);
   });
 
   test('fractional colour-block selection covers right and bottom pixels in the PNG', async ({ page }) => {
