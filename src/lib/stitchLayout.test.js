@@ -296,6 +296,45 @@ test('1+2 hero grid lays a hero row above two cells', async () => {
     assert.equal(plan.totalHeight, 610 + 16 + 375);
 });
 
+for (const size of [32, 16, 1]) {
+    test(`1+3 fits four ${size}×${size} images at 64 px spacing`, async () => {
+        const { createStitchPlan } = await loadLayoutModule();
+        const images = Array.from({ length: 4 }, () => ({ width: size, height: size }));
+        const plan = createStitchPlan(images, { direction: 'collage', gridPreset: '1+3', gap: 64, margin: 4 });
+
+        assert.deepEqual(plan.placements.slice(1).map(({ width }) => width), [1, 1, 1]);
+        assert.equal(plan.totalWidth, 139);
+        assert.equal(plan.totalHeight, 152);
+        assert.deepEqual(plan.placements.map(({ x, y, width, height }) => ({ x, y, width, height })), [
+            { x: 4, y: 4, width: 131, height: 79 },
+            { x: 4, y: 147, width: 1, height: 1 },
+            { x: 69, y: 147, width: 1, height: 1 },
+            { x: 134, y: 147, width: 1, height: 1 }
+        ]);
+    });
+}
+
+test('1+3 keeps its geometry when the existing width fits the gaps', async () => {
+    const { createStitchPlan } = await loadLayoutModule();
+    const settings = { direction: 'collage', gridPreset: '1+3', gap: 64 };
+    const images = Array.from({ length: 4 }, () => ({ width: 128, height: 128 }));
+    const plan = createStitchPlan(images, settings);
+
+    assert.equal(plan.totalWidth, 320);
+    assert.equal(plan.totalHeight, 304);
+    assert.deepEqual(plan.placements.map(({ x, y, width, height }) => ({ x, y, width, height })), [
+        { x: 0, y: 0, width: 320, height: 192 },
+        { x: 0, y: 256, width: 64, height: 48 },
+        { x: 128, y: 256, width: 64, height: 48 },
+        { x: 256, y: 256, width: 64, height: 48 }
+    ]);
+
+    const tinyImages = Array.from({ length: 3 }, () => ({ width: 1, height: 1 }));
+    const partialPlan = createStitchPlan(tinyImages, settings);
+    assert.equal(partialPlan.totalWidth, 66);
+    assert.deepEqual(partialPlan.placements.map(({ width }) => width), [66, 1, 1]);
+});
+
 test('grid presets keep fit and focus on each placement', async () => {
     const { createStitchPlan } = await loadLayoutModule();
     const plan = createStitchPlan([{

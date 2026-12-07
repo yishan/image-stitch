@@ -133,12 +133,13 @@ const gridPlacementOf = (item, rect) => placementOf(item, rect, { zoomable: true
 const createGridPlan = (items, { preset, gap, margin }) => {
     const placements = [];
     const baseCell = Math.max(1, maxOf(items, 'width'));
-    const contentWidth = baseCell * 2 + gap;
+    const columns = preset === '2x2' || preset === '1+2' ? 2 : 3;
+    const widestRow = Math.min(columns, preset === '2x2' ? items.length : items.length - 1);
+    const contentWidth = Math.max(baseCell * 2 + gap, widestRow + gap * (widestRow - 1));
     const totalWidth = contentWidth + margin * 2;
     let contentHeight = 0;
 
     if (preset === '2x2') {
-        const columns = 2;
         const rowHeight = baseCell;
         const rows = Math.ceil(items.length / columns);
 
@@ -154,7 +155,6 @@ const createGridPlan = (items, { preset, gap, margin }) => {
         });
         contentHeight = rows * rowHeight + gap * Math.max(0, rows - 1);
     } else {
-        const columns = preset === '1+2' ? 2 : 3;
         const heroHeight = Math.max(1, Math.round(contentWidth * 0.6));
         const rest = items.slice(1);
         const rowGroups = [];
