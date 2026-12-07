@@ -296,20 +296,26 @@ test('1+2 hero grid lays a hero row above two cells', async () => {
     assert.equal(plan.totalHeight, 610 + 16 + 375);
 });
 
-for (const size of [32, 16, 1]) {
+for (const { size, cellWidth, cellHeight, heroWidth, heroHeight } of [
+    { size: 32, cellWidth: 16, cellHeight: 12, heroWidth: 176, heroHeight: 106 },
+    { size: 16, cellWidth: 8, cellHeight: 6, heroWidth: 152, heroHeight: 91 },
+    { size: 1, cellWidth: 1, cellHeight: 1, heroWidth: 131, heroHeight: 79 }
+]) {
     test(`1+3 fits four ${size}×${size} images at 64 px spacing`, async () => {
         const { createStitchPlan } = await loadLayoutModule();
         const images = Array.from({ length: 4 }, () => ({ width: size, height: size }));
         const plan = createStitchPlan(images, { direction: 'collage', gridPreset: '1+3', gap: 64, margin: 4 });
 
-        assert.deepEqual(plan.placements.slice(1).map(({ width }) => width), [1, 1, 1]);
-        assert.equal(plan.totalWidth, 139);
-        assert.equal(plan.totalHeight, 152);
+        const sideY = 4 + heroHeight + 64;
+        const cellStep = cellWidth + 64;
+        assert.deepEqual(plan.placements.slice(1).map(({ width }) => width), [cellWidth, cellWidth, cellWidth]);
+        assert.equal(plan.totalWidth, heroWidth + 8);
+        assert.equal(plan.totalHeight, sideY + cellHeight + 4);
         assert.deepEqual(plan.placements.map(({ x, y, width, height }) => ({ x, y, width, height })), [
-            { x: 4, y: 4, width: 131, height: 79 },
-            { x: 4, y: 147, width: 1, height: 1 },
-            { x: 69, y: 147, width: 1, height: 1 },
-            { x: 134, y: 147, width: 1, height: 1 }
+            { x: 4, y: 4, width: heroWidth, height: heroHeight },
+            { x: 4, y: sideY, width: cellWidth, height: cellHeight },
+            { x: 4 + cellStep, y: sideY, width: cellWidth, height: cellHeight },
+            { x: 4 + 2 * cellStep, y: sideY, width: cellWidth, height: cellHeight }
         ]);
     });
 }

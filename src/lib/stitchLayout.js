@@ -134,8 +134,9 @@ const createGridPlan = (items, { preset, gap, margin }) => {
     const placements = [];
     const baseCell = Math.max(1, maxOf(items, 'width'));
     const columns = preset === '2x2' || preset === '1+2' ? 2 : 3;
-    const widestRow = Math.min(columns, preset === '2x2' ? items.length : items.length - 1);
-    const contentWidth = Math.max(baseCell * 2 + gap, widestRow + gap * (widestRow - 1));
+    const widestRow = Math.max(1, Math.min(columns, preset === '2x2' ? items.length : items.length - 1));
+    const minCellWidth = Math.max(1, Math.floor(baseCell / 2));
+    const contentWidth = Math.max(baseCell * 2 + gap, widestRow * minCellWidth + gap * (widestRow - 1));
     const totalWidth = contentWidth + margin * 2;
     let contentHeight = 0;
 
