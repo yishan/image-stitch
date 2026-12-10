@@ -13,6 +13,30 @@ const loadRendererModule = async () => {
     return renderer;
 };
 
+test('a wave seam preserves the Contain draw mapping of a narrow banner', async () => {
+    const { renderStitch } = await loadRendererModule();
+    const banner = { width: 500, height: 25 };
+    const base = { width: 500, height: 300 };
+    const renderBannerDraw = (showWave) => {
+        const draws = [];
+        const ctx = {
+            save() {}, restore() {}, scale() {}, translate() {}, rotate() {},
+            clearRect() {}, fillRect() {}, beginPath() {}, closePath() {}, rect() {},
+            moveTo() {}, lineTo() {}, clip() {}, stroke() {},
+            drawImage(image, ...rect) {
+                if (image === banner && rect.length === 4) draws.push(rect);
+            }
+        };
+        const plan = renderStitch({ getContext: () => ctx }, [banner, base], { showWave });
+        if (showWave) assert.ok(plan.seamShadows.length > 0);
+        return draws;
+    };
+
+    const straightDraw = renderBannerDraw(false);
+    assert.deepEqual(straightDraw, [[-250, -12.5, 500, 25]]);
+    assert.deepEqual(renderBannerDraw(true), straightDraw);
+});
+
 test('output scale enforces both pixel and edge limits', async () => {
     const { getOutputScale } = await loadRendererModule();
 

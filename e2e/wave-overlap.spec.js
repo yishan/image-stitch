@@ -2,7 +2,27 @@ import { expect, test } from '@playwright/test';
 import {
   chooseDirection, expectResultSize, fixture, gotoApp, openSettings, runOnlyIn, uploadFiles
 } from './helpers/app.js';
-import { downloadAndRead } from './helpers/downloads.js';
+import { downloadAndRead, pngSize } from './helpers/downloads.js';
+
+const makeWaveTestImage = (page, name, height, color, markEdges = false) => (
+  page.evaluate(({ height, color, markEdges }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 500;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 500, height);
+    if (markEdges) {
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(0, 4, 14, 17);
+      ctx.fillStyle = '#00ff00';
+      ctx.fillRect(486, 4, 14, 17);
+    }
+    return canvas.toDataURL('image/png').split(',')[1];
+  }, { height, color, markEdges }).then((base64) => ({
+    name, mimeType: 'image/png', buffer: Buffer.from(base64, 'base64')
+  }))
+);
 
 const compareSeamPixels = (page, wave, straight, { horizontal, seam, from, to, end }) => (
   page.evaluate(async ({ pngs, horizontal, seam, from, to, end }) => {
@@ -51,6 +71,53 @@ const compareSeamPixels = (page, wave, straight, { horizontal, seam, from, to, e
 
 test.describe('Wave seam overlap', () => {
   runOnlyIn('desktop-chromium');
+
+  test('default Contain wave export preserves both edges of a 500×25 banner', async ({ page }, testInfo) => {
+    await gotoApp(page);
+    await uploadFiles(page, await Promise.all([
+      makeWaveTestImage(page, 'banner.png', 25, '#ffff00', true),
+      makeWaveTestImage(page, 'base.png', 300, '#0000ff')
+    ]));
+    await expect(page.getByRole('checkbox', { name: '波浪接缝' })).toBeChecked();
+    await expectResultSize(page, 500, 325);
+
+    const { download, bytes } = await downloadAndRead(page, '下载 PNG');
+    const exportPath = testInfo.outputPath('contain-wave-export.png');
+    await download.saveAs(exportPath);
+    await testInfo.attach('contain-wave-export', { path: exportPath, contentType: 'image/png' });
+    expect(pngSize(bytes)).toEqual({ width: 500, height: 325 });
+
+    const result = await page.evaluate(async (dataUrl) => {
+      const image = new Image();
+      image.src = dataUrl;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let red = 0;
+      let green = 0;
+      let transparent = 0;
+      let nonOpaqueAwayFromSeam = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === 255 && data[i + 1] === 0 && data[i + 2] === 0) red += 1;
+        if (data[i] === 0 && data[i + 1] === 255 && data[i + 2] === 0) green += 1;
+        const y = Math.floor(i / (4 * canvas.width));
+        if (data[i + 3] === 0) transparent += 1;
+        if (Math.abs(y - 25) > 4 && data[i + 3] !== 255) nonOpaqueAwayFromSeam += 1;
+      }
+      const pixel = (x, y) => Array.from(data.subarray((y * canvas.width + x) * 4, (y * canvas.width + x) * 4 + 3));
+      return { red, green, transparent, nonOpaqueAwayFromSeam, peak: pixel(4, 26), trough: pixel(12, 23) };
+    }, `data:image/png;base64,${bytes.toString('base64')}`);
+
+    expect.soft([result.red, result.green], 'both edge markers survive intact').toEqual([238, 238]);
+    expect(result.peak[0], 'yellow banner reaches into the blue image').toBeGreaterThan(result.peak[2]);
+    expect(result.trough[2], 'blue image reaches into the yellow banner').toBeGreaterThan(result.trough[0]);
+    expect(result.transparent, 'the wave leaves no transparent gaps').toBe(0);
+    expect(result.nonOpaqueAwayFromSeam, 'the result is opaque outside the antialiased wave').toBe(0);
+  });
 
   for (const { direction, width, height, from, to, seams } of [
     { direction: '横向', width: 1700, height: 1600, from: 600, to: 1000, seams: [500, 1200] },

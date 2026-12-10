@@ -488,7 +488,7 @@ const createImageClipPath = (ctx, placement, { top, right, bottom, left }) => {
     ctx.closePath();
 };
 
-const drawPlacementImage = (ctx, placement, grow = 0) => {
+const drawPlacementImage = (ctx, placement, grow = 0, edgeBleed) => {
     drawTransformedImage(
         ctx,
         placement.img,
@@ -503,20 +503,33 @@ const drawPlacementImage = (ctx, placement, grow = 0) => {
             fit: grow > 0 ? 'cover' : (placement.fit || placement.transform?.fit),
             focusX: grow > 0 ? 0.5 : undefined,
             focusY: grow > 0 ? 0.5 : undefined,
-            zoom: grow > 0 ? 1 : placement.zoom
+            zoom: grow > 0 ? 1 : placement.zoom,
+            edgeBleed
         }
     );
 };
 
-const drawRippleStitchedImages = (ctx, placements) => {
+const maxEdgeAmplitude = (edges) => Math.max(0, ...edges.map((edge) => edge.amplitude));
+
+const drawRippleStitchedImages = (ctx, placements, preserveContain) => {
     placements.forEach((placement) => {
         const { topEdges: top = [], rightEdges: right = [], bottomEdges: bottom = [], leftEdges: left = [] } = placement;
-        const overlap = Math.max(0, ...[...top, ...right, ...bottom, ...left].map((edge) => edge.amplitude));
+        const edgeBleed = {
+            top: maxEdgeAmplitude(top),
+            right: maxEdgeAmplitude(right),
+            bottom: maxEdgeAmplitude(bottom),
+            left: maxEdgeAmplitude(left)
+        };
+        const overlap = Math.max(edgeBleed.top, edgeBleed.right, edgeBleed.bottom, edgeBleed.left);
 
         ctx.save();
         createImageClipPath(ctx, placement, { top, right, bottom, left });
         ctx.clip();
-        drawPlacementImage(ctx, placement, overlap);
+        if (overlap > 0 && preserveContain && placement.fit === 'contain') {
+            drawPlacementImage(ctx, placement, 0, edgeBleed);
+        } else {
+            drawPlacementImage(ctx, placement, overlap);
+        }
         ctx.restore();
     });
 };
@@ -589,7 +602,7 @@ export const renderStitch = (canvas, loadedImages, settings = {}, options = {}) 
         const radius = clampRadius(settings.radius);
         drawDirectStitchedImages(ctx, plan.placements, radius);
     } else {
-        drawRippleStitchedImages(ctx, plan.placements);
+        drawRippleStitchedImages(ctx, plan.placements, settings.direction !== 'collage');
         drawRippleSeamShadows(ctx, plan.seamShadows, plan.totalWidth, plan.totalHeight);
     }
 
