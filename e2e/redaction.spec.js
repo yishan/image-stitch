@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import {
   chooseDirection,
   expectResultSize,
+  fixture,
   gotoApp,
   runOnlyIn,
   uploadFiles,
@@ -322,5 +323,122 @@ test.describe('X4 · 本地打码', () => {
       '150,400': ink,
       '150,401': [255, 255, 255, 255]
     });
+  });
+
+  test('premature lostpointercapture discards the draft mask instead of committing it', async ({ page }) => {
+    await gotoApp(page);
+    await uploadScreens(page, 1);
+    await expectResultSize(page, 500, 1600);
+
+    const before = await regionHash(page);
+    const mask = page.getByRole('button', { name: /^打码/ });
+    await mask.click();
+    await page.getByRole('button', { name: '色块', exact: true }).click();
+
+    const overlay = page.locator('.redaction-layer');
+    await expect(overlay).toBeVisible();
+    await overlay.evaluate((element) => {
+      window.__activeMaskPointerId = null;
+      element.addEventListener('pointerdown', (event) => {
+        window.__activeMaskPointerId = event.pointerId;
+      }, { capture: true, once: true });
+    });
+
+    const imageBox = await page.locator('canvas.result-image').boundingBox();
+    const startX = imageBox.x + imageBox.width * 0.15;
+    const startY = imageBox.y + imageBox.height * 0.15;
+    const endX = imageBox.x + imageBox.width * 0.75;
+    const endY = imageBox.y + imageBox.height * 0.45;
+
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(endX, endY, { steps: 5 });
+    await expect(page.locator('.redaction-drag')).toBeVisible();
+
+    await overlay.evaluate((element) => {
+      element.releasePointerCapture(window.__activeMaskPointerId);
+    });
+    await page.mouse.move(endX + 5, endY + 5);
+    await expect(page.locator('.redaction-drag')).toHaveCount(0);
+    await page.mouse.up();
+
+    await waitForResult(page);
+    await expect(mask).toHaveText('打码');
+    await expect.poll(() => regionHash(page)).toBe(before);
+
+    // Control: a normal pointerup drag still commits.
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(endX, endY, { steps: 5 });
+    await page.mouse.up();
+    await expect(mask).toHaveText('打码（1）');
+    await waitForResult(page);
+    await expect.poll(() => regionHash(page)).not.toBe(before);
+  });
+});
+
+test.describe('Mobile touch mask cancellation', () => {
+  runOnlyIn('mobile-chromium');
+  test.use({ isMobile: true, hasTouch: true });
+
+  test('320px touchCancel discards the draft mask while normal touchEnd commits it', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await gotoApp(page);
+    await uploadFiles(page, fixture('wide-1200x400.png'));
+    await expectResultSize(page, 1200, 400);
+
+    const before = await regionHash(page);
+    const mask = page.getByRole('button', { name: /^打码/ });
+    await mask.click();
+    await page.getByRole('button', { name: '色块', exact: true }).click();
+
+    const canvas = page.locator('canvas.result-image');
+    await canvas.scrollIntoViewIfNeeded();
+    const imageBox = await canvas.boundingBox();
+    const startX = Math.round(imageBox.x + imageBox.width * 0.15);
+    const startY = Math.round(imageBox.y + imageBox.height * 0.2);
+    const endX = Math.round(imageBox.x + imageBox.width * 0.8);
+    const endY = Math.round(imageBox.y + imageBox.height * 0.8);
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: startX, y: startY, id: 1 }]
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: endX, y: endY, id: 1 }]
+    });
+    await expect(page.locator('.redaction-drag')).toBeVisible();
+
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchCancel',
+      touchPoints: []
+    });
+
+    await expect(page.locator('.redaction-drag')).toHaveCount(0);
+    await waitForResult(page);
+    await expect(mask).toHaveText('打码');
+    await expect.poll(() => regionHash(page)).toBe(before);
+
+    // Control: a normal touch drag ending in touchEnd (pointerup) commits the mask.
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: startX, y: startY, id: 2 }]
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: endX, y: endY, id: 2 }]
+    });
+    await expect(page.locator('.redaction-drag')).toBeVisible();
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: []
+    });
+
+    await expect(page.locator('.redaction-drag')).toHaveCount(0);
+    await expect(mask).toHaveText('打码（1）');
+    await waitForResult(page);
+    await expect.poll(() => regionHash(page)).not.toBe(before);
   });
 });

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { normalizeRedaction } from '../lib/redaction.js';
 import { useI18n } from '../i18n/index.jsx';
 import { AlertIcon } from './ui-icons.jsx';
@@ -17,9 +17,18 @@ const StitchStage = ({
 }) => {
     const { t } = useI18n();
     const showPreview = Boolean(output) && !error;
+    const overlayActive = redactMode && showPreview;
     const stageRef = useRef(null);
     const dragRef = useRef(null);
     const [drag, setDrag] = useState(null);
+
+    useEffect(() => {
+        if (!overlayActive) return undefined;
+        return () => {
+            dragRef.current = null;
+            setDrag(null);
+        };
+    }, [overlayActive]);
 
     const pointFor = (event, clampOutside = false) => {
         const image = canvasRef.current;
@@ -44,7 +53,7 @@ const StitchStage = ({
     };
 
     const handlePointerDown = (event) => {
-        if (!redactMode || !showPreview) return;
+        if (!overlayActive || dragRef.current) return;
         const point = pointFor(event);
         if (!point) return;
 
@@ -82,14 +91,22 @@ const StitchStage = ({
         setDrag((previous) => (previous ? { ...previous, x: point.x, y: point.y } : previous));
     };
 
-    const finishDrag = (event) => {
+    const clearDrag = (event) => {
         const active = dragRef.current;
-        if (!active) return;
+        if (!active || active.pointerId !== event.pointerId) return null;
         dragRef.current = null;
 
-        if (event?.currentTarget?.hasPointerCapture?.(active.pointerId)) {
+        if (event.currentTarget?.hasPointerCapture?.(active.pointerId)) {
             event.currentTarget.releasePointerCapture(active.pointerId);
         }
+
+        setDrag(null);
+        return active;
+    };
+
+    const handlePointerUp = (event) => {
+        const active = clearDrag(event);
+        if (!active) return;
 
         const rectangle = normalizeRedaction({
             x: Math.min(active.startX, active.lastX),
@@ -97,10 +114,13 @@ const StitchStage = ({
             width: Math.abs(active.lastX - active.startX),
             height: Math.abs(active.lastY - active.startY)
         });
-        setDrag(null);
         if (rectangle.width > 0.002 && rectangle.height > 0.002) {
             onAddRedaction?.(rectangle);
         }
+    };
+
+    const cancelDrag = (event) => {
+        clearDrag(event);
     };
 
     const previewStyle = drag ? (() => {
@@ -152,16 +172,16 @@ const StitchStage = ({
                 className={showPreview ? 'result-image' : undefined}
             />
 
-            {redactMode && showPreview && (
+            {overlayActive && (
                 <div
                     className="redaction-layer"
                     role="group"
                     aria-label={t('stage.maskAria')}
                     onPointerDown={handlePointerDown}
                     onPointerMove={handlePointerMove}
-                    onPointerUp={finishDrag}
-                    onPointerCancel={finishDrag}
-                    onLostPointerCapture={finishDrag}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={cancelDrag}
+                    onLostPointerCapture={cancelDrag}
                 >
                     {drag && previewStyle && (
                         <span className="redaction-drag" style={previewStyle} aria-hidden="true" />
