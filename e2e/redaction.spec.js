@@ -4,6 +4,7 @@ import {
   expectResultSize,
   fixture,
   gotoApp,
+  openSettings,
   runOnlyIn,
   uploadFiles,
   uploadScreens,
@@ -73,6 +74,81 @@ for (const colorScheme of ['light', 'dark']) {
 
 test.describe('X4 · 本地打码', () => {
   runOnlyIn('desktop-chromium');
+
+  const uploadSolidImage = async (page, name, color) => {
+    const png = await page.evaluate(async (fill) => {
+      const canvas = new OffscreenCanvas(500, 300);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const blob = await canvas.convertToBlob({ type: 'image/png' });
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    }, color);
+    await uploadFiles(page, { name, mimeType: 'image/png', buffer: Buffer.from(png) });
+    await expectResultSize(page, 500, 300);
+  };
+
+  const addSolidMask = async (page) => {
+    await page.getByRole('button', { name: '打码', exact: true }).click();
+    await page.getByRole('button', { name: '色块', exact: true }).click();
+    const box = await page.locator('canvas.result-image').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.25);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.75);
+    await page.mouse.up();
+    await expect(page.getByRole('button', { name: '打码（1）' })).toBeVisible();
+    await page.getByRole('button', { name: '完成', exact: true }).click();
+    await waitForResult(page);
+  };
+
+  const exportedCenterPixel = (page, bytes) => page.evaluate(async (source) => {
+    const image = await createImageBitmap(new Blob([new Uint8Array(source)], { type: 'image/png' }));
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    return Array.from(ctx.getImageData(image.width / 2, image.height / 2, 1, 1).data);
+  }, Array.from(bytes));
+
+  test('undoing removal of the last image keeps its mask in the exported PNG', async ({ page }, testInfo) => {
+    await gotoApp(page);
+    await uploadSolidImage(page, 'original.png', '#e85545');
+    await addSolidMask(page);
+
+    const masked = await downloadAndRead(page, '下载 PNG');
+    expect(await exportedCenterPixel(page, masked.bytes)).toEqual([32, 28, 23, 255]);
+
+    await page.getByRole('button', { name: '移除第 1 张图片：original.png' }).click();
+    await expect(page.locator('canvas.result-image')).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    await expectResultSize(page, 500, 300);
+
+    const restored = await downloadAndRead(page, '下载 PNG');
+    await testInfo.attach('restored-export', { body: restored.bytes, contentType: 'image/png' });
+    expect(await exportedCenterPixel(page, restored.bytes)).toEqual([32, 28, 23, 255]);
+  });
+
+  for (const emptyAction of ['remove last image', 'clear all images', 'clear local session']) {
+    test(`new uploads are unmasked after: ${emptyAction}`, async ({ page }) => {
+      await gotoApp(page);
+      await uploadSolidImage(page, 'original.png', '#e85545');
+      await addSolidMask(page);
+
+      if (emptyAction === 'clear all images') {
+        page.once('dialog', (dialog) => dialog.accept());
+        await page.getByRole('button', { name: '清空', exact: true }).click();
+      } else if (emptyAction === 'clear local session') {
+        await openSettings(page);
+        await page.getByRole('button', { name: '清除本机会话' }).click();
+      } else {
+        await page.getByRole('button', { name: '移除第 1 张图片：original.png' }).click();
+      }
+      await expect(page.locator('canvas.result-image')).toHaveCount(0);
+      await uploadSolidImage(page, 'replacement.png', '#3269bd');
+
+      const { bytes } = await downloadAndRead(page, '下载 PNG');
+      expect(await exportedCenterPixel(page, bytes)).toEqual([50, 105, 189, 255]);
+    });
+  }
 
   test('Mask stays fitted and drawable after settings undo', async ({ page }) => {
     await gotoApp(page);

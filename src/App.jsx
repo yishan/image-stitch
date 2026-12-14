@@ -142,8 +142,10 @@ const useSessionWrite = (value, signature, save, delay, { enabled, suppressSaveR
 
 function App() {
   const { t, locale } = useI18n();
-  const [history, setHistory] = useState(() => createHistory({ images: [], settings: DEFAULT_SETTINGS }));
-  const { images, settings } = history.present;
+  const [history, setHistory] = useState(() => createHistory({
+    images: [], settings: DEFAULT_SETTINGS, redactions: []
+  }));
+  const { images, settings, redactions } = history.present;
   const imagesRef = useRef(images);
   const settingsRef = useRef(settings);
   const urlsRef = useRef(new Set());
@@ -242,7 +244,7 @@ function App() {
       settingsRef.current = restoredSettings;
       resetImageWrite(unreadable > 0 ? null : imagesSignature(restoredImages));
       resetSettingsWrite(JSON.stringify(restoredSettings));
-      setHistory(resetHistory({ images: restoredImages, settings: restoredSettings }));
+      setHistory(resetHistory({ images: restoredImages, settings: restoredSettings, redactions: [] }));
       if (unreadable > 0) {
         setUploadNotices([createUnreadableNotice(unreadable, unreadableNames)]);
       }
@@ -298,7 +300,17 @@ function App() {
   const commit = useCallback((next, options) => {
     imagesRef.current = next.images;
     settingsRef.current = next.settings;
-    setHistory((previous) => pushHistory(previous, next, options));
+    setHistory((previous) => pushHistory(previous, {
+      ...next,
+      redactions: next.images.length > 0 ? previous.present.redactions : []
+    }, options));
+  }, []);
+
+  const handleRedactionsChange = useCallback((update) => {
+    setHistory((previous) => ({
+      ...previous,
+      present: { ...previous.present, redactions: update(previous.present.redactions) }
+    }));
   }, []);
 
   const processImagesUpload = useCallback((files) => {
@@ -376,10 +388,11 @@ function App() {
 
   const handleReset = useCallback(() => {
     uploadEpochRef.current += 1;
+    handleRedactionsChange(() => []);
     commit({ images: [], settings: settingsRef.current });
     setSelectedId(null);
     setUploadNotices([]);
-  }, [commit]);
+  }, [commit, handleRedactionsChange]);
 
   const handleDragEnd = useCallback(({ active, over }) => {
     if (!over || active.id === over.id) return;
@@ -397,7 +410,7 @@ function App() {
       const nextSettings = updater(previous.present.settings);
       return pushHistory(
         previous,
-        { images: previous.present.images, settings: nextSettings },
+        { ...previous.present, settings: nextSettings },
         options
       );
     });
@@ -405,7 +418,7 @@ function App() {
 
   const handleResetSettings = useCallback(() => {
     setHistory((previous) => pushHistory(previous, {
-      images: previous.present.images,
+      ...previous.present,
       settings: DEFAULT_SETTINGS
     }));
   }, []);
@@ -429,7 +442,7 @@ function App() {
     settingsRef.current = DEFAULT_SETTINGS;
     resetImageWrite(imagesSignature([]));
     resetSettingsWrite(JSON.stringify(DEFAULT_SETTINGS));
-    setHistory(resetHistory({ images: [], settings: DEFAULT_SETTINGS }));
+    setHistory(resetHistory({ images: [], settings: DEFAULT_SETTINGS, redactions: [] }));
     setSelectedId(null);
     setUploadNotices([]);
     setSessionPhase(cleared ? 'cleared' : 'error');
@@ -445,7 +458,14 @@ function App() {
 
       if (meta && event.key.toLowerCase() === 'z') {
         event.preventDefault();
-        setHistory((previous) => (event.shiftKey ? redoHistory(previous) : undoHistory(previous)));
+        setHistory((previous) => {
+          const next = event.shiftKey ? redoHistory(previous) : undoHistory(previous);
+          // Within a nonempty workspace, masks have their own undo and clear controls.
+          if (!previous.present.images.length || !next.present.images.length
+            || next.present.redactions === previous.present.redactions) return next;
+
+          return { ...next, present: { ...next.present, redactions: previous.present.redactions } };
+        });
         return;
       }
 
@@ -529,6 +549,8 @@ function App() {
           <StitchCanvas
             images={images}
             settings={settings}
+            redactions={redactions}
+            onRedactionsChange={handleRedactionsChange}
             onSettingsChange={handleSettingsChange}
             onResetSettings={handleResetSettings}
             sessionStatus={sessionStatus}
