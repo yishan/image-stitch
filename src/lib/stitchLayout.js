@@ -209,6 +209,27 @@ const createGridPlan = (items, { preset, gap, margin }) => {
     };
 };
 
+export const getGridPixelPlacements = ({ placements }, { scale, width, height }) => {
+    const snapX = (x) => Math.min(width, Math.round(x * scale));
+    const snapY = (y) => Math.min(height, Math.round(y * scale));
+
+    return placements.map((placement, index) => {
+        const { x, y, width, height } = placement;
+        const next = placements[index + 1];
+        const left = snapX(x);
+        const top = snapY(y);
+        // Both cells must round the same edge, even when x + width differs by an ulp.
+        const right = snapX(next?.y === y ? next.x : x + width);
+        return {
+            ...placement,
+            x: left,
+            y: top,
+            width: right - left,
+            height: snapY(y + height) - top
+        };
+    });
+};
+
 /**
  * Geometry for the layouts. Free-flow layouts (vertical/horizontal/collage)
  * keep natural image sizes and only upscale when a per-image `cover` fit asks

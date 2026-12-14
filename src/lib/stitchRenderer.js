@@ -1,4 +1,4 @@
-import { createStitchPlan, getSeamStrokeMetrics, getWaveOffset } from './stitchLayout.js';
+import { createStitchPlan, getGridPixelPlacements, getSeamStrokeMetrics, getWaveOffset } from './stitchLayout.js';
 import { createRenderCache } from './renderCache.js';
 import { drawTransformedImage } from './imageDraw.js';
 
@@ -488,7 +488,7 @@ const createImageClipPath = (ctx, placement, { top, right, bottom, left }) => {
     ctx.closePath();
 };
 
-const drawPlacementImage = (ctx, placement, grow = 0, edgeBleed) => {
+const drawPlacementImage = (ctx, placement, { grow = 0, edgeBleed, maxContainScale } = {}) => {
     drawTransformedImage(
         ctx,
         placement.img,
@@ -504,7 +504,8 @@ const drawPlacementImage = (ctx, placement, grow = 0, edgeBleed) => {
             focusX: grow > 0 ? 0.5 : undefined,
             focusY: grow > 0 ? 0.5 : undefined,
             zoom: grow > 0 ? 1 : placement.zoom,
-            edgeBleed
+            edgeBleed,
+            maxContainScale
         }
     );
 };
@@ -526,9 +527,9 @@ const drawRippleStitchedImages = (ctx, placements, preserveContain) => {
         createImageClipPath(ctx, placement, { top, right, bottom, left });
         ctx.clip();
         if (overlap > 0 && preserveContain && placement.fit === 'contain') {
-            drawPlacementImage(ctx, placement, 0, edgeBleed);
+            drawPlacementImage(ctx, placement, { edgeBleed });
         } else {
-            drawPlacementImage(ctx, placement, overlap);
+            drawPlacementImage(ctx, placement, { grow: overlap });
         }
         ctx.restore();
     });
@@ -555,12 +556,12 @@ const traceRoundedRect = (ctx, x, y, width, height, radius) => {
     ctx.closePath();
 };
 
-const drawDirectStitchedImages = (ctx, placements, radius = 0) => {
+const drawDirectStitchedImages = (ctx, placements, radius, maxContainScale) => {
     placements.forEach((placement) => {
         ctx.save();
         traceRoundedRect(ctx, placement.x, placement.y, placement.width, placement.height, radius);
         ctx.clip();
-        drawPlacementImage(ctx, placement);
+        drawPlacementImage(ctx, placement, { maxContainScale });
         ctx.restore();
     });
 };
@@ -575,6 +576,7 @@ export const renderStitch = (canvas, loadedImages, settings = {}, options = {}) 
         maxPixels: options.maxPixels
     });
     const { width, height, scale } = dimensions;
+    const pixelAlignedGrid = Boolean(plan.preset) && plan.gap === 0;
     const ctx = canvas.getContext('2d');
 
     if (!ctx) {
@@ -586,21 +588,27 @@ export const renderStitch = (canvas, loadedImages, settings = {}, options = {}) 
     canvas.width = width;
     canvas.height = height;
     ctx.save();
-    ctx.scale(scale, scale);
+    if (!pixelAlignedGrid) ctx.scale(scale, scale);
 
     const background = resolveBackground(settings.backgroundColor);
     const flatten = format.mime === 'image/jpeg' && isTransparentColor(background);
     const fill = flatten ? BACKGROUND_FILLS.white : background;
 
-    if (isTransparentColor(fill)) ctx.clearRect(0, 0, plan.totalWidth, plan.totalHeight);
+    const drawWidth = pixelAlignedGrid ? width : plan.totalWidth;
+    const drawHeight = pixelAlignedGrid ? height : plan.totalHeight;
+    if (isTransparentColor(fill)) ctx.clearRect(0, 0, drawWidth, drawHeight);
     else {
         ctx.fillStyle = fill;
-        ctx.fillRect(0, 0, plan.totalWidth, plan.totalHeight);
+        ctx.fillRect(0, 0, drawWidth, drawHeight);
     }
 
     if (plan.direct || settings.showWave === false) {
         const radius = clampRadius(settings.radius);
-        drawDirectStitchedImages(ctx, plan.placements, radius);
+        if (pixelAlignedGrid) {
+            drawDirectStitchedImages(ctx, getGridPixelPlacements(plan, dimensions), radius * scale, scale);
+        } else {
+            drawDirectStitchedImages(ctx, plan.placements, radius);
+        }
     } else {
         drawRippleStitchedImages(ctx, plan.placements, settings.direction !== 'collage');
         drawRippleSeamShadows(ctx, plan.seamShadows, plan.totalWidth, plan.totalHeight);

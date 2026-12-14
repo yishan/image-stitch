@@ -36,7 +36,7 @@ export const drawTransformedImage = (ctx, image, transform = {}, rect, options =
         : 1;
     const baseScale = fit === 'cover'
         ? Math.max(rect.width / rotatedWidth, rect.height / rotatedHeight)
-        : Math.min(1, rect.width / rotatedWidth, rect.height / rotatedHeight);
+        : Math.min(options.maxContainScale ?? 1, rect.width / rotatedWidth, rect.height / rotatedHeight);
     const scale = baseScale * zoom;
     const scaledWidth = rotatedWidth * scale;
     const scaledHeight = rotatedHeight * scale;

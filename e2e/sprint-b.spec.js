@@ -10,6 +10,7 @@ import {
   waitForResult,
   waitForSessionSaved
 } from './helpers/app.js';
+import { downloadAndRead, pngSize } from './helpers/downloads.js';
 
 const selectThumb = async (page, index) => {
   await page.locator('.thumb-frame').nth(index).click();
@@ -173,6 +174,58 @@ test.describe('Sprint B · 网格预设', () => {
     await expect(page.locator('.thumb')).toHaveCount(4);
     await page.getByLabel('网格布局').selectOption('1+3');
     await expectResultSize(page, 1000, 850);
+  });
+
+  test('1+3 零间距填满的 PNG 拼缝像素不透明且颜色正确', async ({ page }, testInfo) => {
+    await gotoApp(page);
+    const pngs = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 500;
+      const ctx = canvas.getContext('2d');
+      return ['#ff0000', '#0000ff', '#ffff00', '#00ff00'].map((color) => {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/png').split(',')[1];
+      });
+    });
+    await uploadFiles(page, pngs.map((png, index) => ({
+      name: `color-${index}.png`,
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64')
+    })));
+    await expect(page.locator('.thumb')).toHaveCount(4);
+    await chooseDirection(page, '网格');
+    await page.getByLabel('网格布局').selectOption('1+3');
+    for (const index of [1, 2, 3]) {
+      await selectThumb(page, index);
+      const cover = fitGroup(page).getByRole('button', { name: '填满' });
+      await cover.click();
+      await expect(cover).toHaveAttribute('aria-pressed', 'true');
+    }
+    await expectResultSize(page, 1000, 850);
+
+    const { bytes } = await downloadAndRead(page, '下载 PNG');
+    await testInfo.attach('1+3-export', { body: bytes, contentType: 'image/png' });
+    expect(pngSize(bytes)).toEqual({ width: 1000, height: 850 });
+
+    const xs = [332, 333, 666, 667];
+    const pixels = await page.evaluate(async ({ png, xs }) => {
+      const response = await fetch(`data:image/png;base64,${png}`);
+      const bitmap = await createImageBitmap(await response.blob());
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return xs.map((x) => Array.from(ctx.getImageData(x, 600, 1, 1).data));
+    }, { png: bytes.toString('base64'), xs });
+    const colors = [
+      [0, 0, 255, 255], [255, 255, 0, 255], [255, 255, 0, 255], [0, 255, 0, 255]
+    ];
+    xs.forEach((x, index) => {
+      expect.soft(pixels[index], `PNG pixel (${x}, 600) RGBA`).toEqual(colors[index]);
+    });
   });
 
   test('圆角为零时，填满的主图不会溢出网格单元', async ({ page }) => {
