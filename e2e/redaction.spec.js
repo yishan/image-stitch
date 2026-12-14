@@ -109,6 +109,11 @@ test.describe('X4 · 本地打码', () => {
     return Array.from(ctx.getImageData(image.width / 2, image.height / 2, 1, 1).data);
   }, Array.from(bytes));
 
+  const clearAllImages = async (page) => {
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: '清空', exact: true }).click();
+  };
+
   test('undoing removal of the last image keeps its mask in the exported PNG', async ({ page }, testInfo) => {
     await gotoApp(page);
     await uploadSolidImage(page, 'original.png', '#e85545');
@@ -127,6 +132,20 @@ test.describe('X4 · 本地打码', () => {
     expect(await exportedCenterPixel(page, restored.bytes)).toEqual([32, 28, 23, 255]);
   });
 
+  test('undoing Clear all keeps the mask in the exported PNG', async ({ page }) => {
+    await gotoApp(page);
+    await uploadSolidImage(page, 'original.png', '#e85545');
+    await addSolidMask(page);
+
+    await clearAllImages(page);
+    await expect(page.locator('canvas.result-image')).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    await expectResultSize(page, 500, 300);
+
+    const { bytes } = await downloadAndRead(page, '下载 PNG');
+    expect(await exportedCenterPixel(page, bytes)).toEqual([32, 28, 23, 255]);
+  });
+
   for (const emptyAction of ['remove last image', 'clear all images', 'clear local session']) {
     test(`new uploads are unmasked after: ${emptyAction}`, async ({ page }) => {
       await gotoApp(page);
@@ -134,8 +153,7 @@ test.describe('X4 · 本地打码', () => {
       await addSolidMask(page);
 
       if (emptyAction === 'clear all images') {
-        page.once('dialog', (dialog) => dialog.accept());
-        await page.getByRole('button', { name: '清空', exact: true }).click();
+        await clearAllImages(page);
       } else if (emptyAction === 'clear local session') {
         await openSettings(page);
         await page.getByRole('button', { name: '清除本机会话' }).click();

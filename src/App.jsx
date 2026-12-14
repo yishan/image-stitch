@@ -388,11 +388,10 @@ function App() {
 
   const handleReset = useCallback(() => {
     uploadEpochRef.current += 1;
-    handleRedactionsChange(() => []);
     commit({ images: [], settings: settingsRef.current });
     setSelectedId(null);
     setUploadNotices([]);
-  }, [commit, handleRedactionsChange]);
+  }, [commit]);
 
   const handleDragEnd = useCallback(({ active, over }) => {
     if (!over || active.id === over.id) return;
