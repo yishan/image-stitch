@@ -37,6 +37,38 @@ test('a wave seam preserves the Contain draw mapping of a narrow banner', async 
     assert.deepEqual(renderBannerDraw(true), straightDraw);
 });
 
+for (const [customEdge, edges] of [
+    [1000, [0, 333, 667, 1000]],
+    [512, [0, 171, 341, 512]]
+]) {
+    test(`1+3 clips adjacent cells at shared pixel boundaries in a ${customEdge}px export`, async () => {
+        const { renderStitch } = await loadRendererModule();
+        const images = Array.from({ length: 4 }, () => ({ width: 500, height: 500 }));
+        images[0] = { width: 100, height: 100 };
+        const clips = [];
+        const heroWidths = [];
+        let scale = 1;
+        const ctx = {
+            save() {}, restore() {}, translate() {}, rotate() {},
+            scale(x) { scale *= x; },
+            clearRect() {}, beginPath() {}, clip() {},
+            drawImage(image, x, y, width) {
+                if (image === images[0]) heroWidths.push(width * scale);
+            },
+            rect(x, y, width) { clips.push([x * scale, (x + width) * scale]); }
+        };
+        const result = renderStitch({ getContext: () => ctx }, images, {
+            direction: 'collage',
+            gridPreset: '1+3',
+            export: { sizeMode: 'custom', customEdge }
+        });
+
+        assert.equal(result.width, customEdge);
+        assert.deepEqual(clips, [[0, customEdge], ...edges.slice(1).map((right, index) => [edges[index], right])]);
+        assert.deepEqual(heroWidths, [images[0].width * result.scale], 'Contain preserves the scaled native width');
+    });
+}
+
 test('output scale enforces both pixel and edge limits', async () => {
     const { getOutputScale } = await loadRendererModule();
 
