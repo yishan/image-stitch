@@ -423,7 +423,10 @@ function App() {
   }, []);
 
   const handleUpdateTransform = useCallback((id, patch, options = {}) => {
-    const nextImages = withImageTransform(imagesRef.current, id, patch);
+    const currentImages = imagesRef.current;
+    const nextImages = withImageTransform(currentImages, id, patch);
+    if (nextImages === currentImages) return;
+
     commit(
       { images: nextImages, settings: settingsRef.current },
       { coalesceKey: options.coalesceKey }

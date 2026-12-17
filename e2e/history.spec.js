@@ -1,5 +1,38 @@
 import { expect, test } from '@playwright/test';
-import { chooseDirection, expectResultSize, gotoApp, openSettings, runOnlyIn, selectFormat, setRangeWithKeyboard, uploadScreens, waitForResult } from './helpers/app.js';
+import { chooseDirection, expectResultSize, fixture, gotoApp, openSettings, runOnlyIn, selectFormat, setRangeWithKeyboard, uploadFiles, uploadScreens, waitForResult } from './helpers/app.js';
+
+test.describe('Image adjustment undo', () => {
+  runOnlyIn('desktop-chromium');
+
+  test.beforeEach(async ({ page }) => {
+    await gotoApp(page);
+    await uploadFiles(page, [fixture('wide-1200x400.png')]);
+    await expectResultSize(page, 1200, 400);
+    await page.locator('.thumb-frame').click();
+  });
+
+  for (const [label, action] of [['适配', 're-clicking active Contain'], ['重置', 'clicking no-op Reset']]) {
+    test(`${action} preserves rotation redo`, async ({ page }) => {
+      await page.getByRole('button', { name: '旋转 90°', exact: true }).click();
+      await expectResultSize(page, 400, 1200);
+      await page.keyboard.press('Control+z');
+      await expectResultSize(page, 1200, 400);
+
+      await page.getByRole('button', { name: label, exact: true }).click();
+      await page.keyboard.press('Control+Shift+z');
+      await expectResultSize(page, 400, 1200);
+    });
+  }
+
+  test('re-clicking active Cover adds no undo step', async ({ page }) => {
+    const cover = page.getByRole('button', { name: '填满', exact: true });
+    await cover.click();
+    await expect(cover).toHaveAttribute('aria-pressed', 'true');
+    await cover.click();
+    await page.keyboard.press('Control+z');
+    await expect(cover).toHaveAttribute('aria-pressed', 'false');
+  });
+});
 
 test.describe('Settings undo', () => {
   runOnlyIn('desktop-chromium');

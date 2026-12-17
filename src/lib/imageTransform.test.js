@@ -47,6 +47,14 @@ test('withImageTransform only touches the matching image', () => {
     assert.deepEqual(next[1].transform, { ...DEFAULT_TRANSFORM, rotate: 90, fit: 'cover' });
 });
 
+test('withImageTransform keeps the original array when the normalized transform is unchanged', () => {
+    const images = [{ id: 'a', transform: DEFAULT_TRANSFORM }];
+
+    assert.equal(withImageTransform(images, 'a', DEFAULT_TRANSFORM), images);
+    assert.equal(withImageTransform(images, 'a', { rotate: 45, zoom: 0 }), images);
+    assert.equal(withImageTransform(images, 'missing', { fit: 'cover' }), images);
+});
+
 test('ensureImageTransforms adds defaults without replacing existing ones', () => {
     const existing = { id: 'b', transform: { ...DEFAULT_TRANSFORM, rotate: 90 } };
     const images = ensureImageTransforms([{ id: 'a' }, existing]);
