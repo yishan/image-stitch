@@ -42,7 +42,9 @@ const downloadStamp = () => {
     return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 };
 
-const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, sessionStatus, onClearSession }) => {
+const StitchCanvas = ({
+    images, settings, redactions, onRedactionsChange, onSettingsChange, onResetSettings, sessionStatus, onClearSession
+}) => {
     const { t } = useI18n();
     const canvasRef = useRef(null);
     const generationRef = useRef(0);
@@ -61,7 +63,6 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
     const actionMessageText = actionMessage ? t(actionMessage.key, actionMessage.params) : '';
     const [isCopied, setIsCopied] = useState(false);
     const [retryKey, setRetryKey] = useState(0);
-    const [redactions, setRedactions] = useState([]);
     const [redactMode, setRedactMode] = useState(false);
     const [redactionMode, setRedactionMode] = useState('mosaic');
     const [redactionColor, setRedactionColor] = useState(DEFAULT_REDACTION_COLOR);
@@ -386,20 +387,20 @@ const StitchCanvas = ({ images, settings, onSettingsChange, onResetSettings, ses
     };
 
     const addRedaction = useCallback((rectangle) => {
-        setRedactions((previous) => [...previous, {
+        onRedactionsChange((previous) => [...previous, {
             ...rectangle,
             mode: redactionMode,
             color: redactionColor
         }]);
-    }, [redactionColor, redactionMode]);
+    }, [onRedactionsChange, redactionColor, redactionMode]);
 
     const undoRedaction = useCallback(() => {
-        setRedactions((previous) => previous.slice(0, -1));
-    }, []);
+        onRedactionsChange((previous) => previous.slice(0, -1));
+    }, [onRedactionsChange]);
 
     const clearRedactions = useCallback(() => {
-        setRedactions([]);
-    }, []);
+        onRedactionsChange(() => []);
+    }, [onRedactionsChange]);
 
     const toggleRedactMode = useCallback(() => {
         setActionMessage(null);
