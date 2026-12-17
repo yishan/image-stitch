@@ -512,7 +512,7 @@ const drawPlacementImage = (ctx, placement, { grow = 0, edgeBleed, maxContainSca
 
 const maxEdgeAmplitude = (edges) => Math.max(0, ...edges.map((edge) => edge.amplitude));
 
-const drawRippleStitchedImages = (ctx, placements, preserveContain) => {
+const drawRippleStitchedImages = (ctx, placements) => {
     placements.forEach((placement) => {
         const { topEdges: top = [], rightEdges: right = [], bottomEdges: bottom = [], leftEdges: left = [] } = placement;
         const edgeBleed = {
@@ -526,7 +526,7 @@ const drawRippleStitchedImages = (ctx, placements, preserveContain) => {
         ctx.save();
         createImageClipPath(ctx, placement, { top, right, bottom, left });
         ctx.clip();
-        if (overlap > 0 && preserveContain && placement.fit === 'contain') {
+        if (overlap > 0 && placement.fit === 'contain') {
             drawPlacementImage(ctx, placement, { edgeBleed });
         } else {
             drawPlacementImage(ctx, placement, { grow: overlap });
@@ -610,7 +610,7 @@ export const renderStitch = (canvas, loadedImages, settings = {}, options = {}) 
             drawDirectStitchedImages(ctx, plan.placements, radius);
         }
     } else {
-        drawRippleStitchedImages(ctx, plan.placements, settings.direction !== 'collage');
+        drawRippleStitchedImages(ctx, plan.placements);
         drawRippleSeamShadows(ctx, plan.seamShadows, plan.totalWidth, plan.totalHeight);
     }
 

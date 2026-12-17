@@ -4,8 +4,8 @@ import {
 } from './helpers/app.js';
 import { downloadAndRead, pngSize } from './helpers/downloads.js';
 
-const makeWaveTestImage = (page, name, height, color, markEdges = false) => (
-  page.evaluate(({ height, color, markEdges }) => {
+const makeWaveTestImage = (page, name, height, color, markEdges = false, markerWidth = 14) => (
+  page.evaluate(({ height, color, markEdges, markerWidth }) => {
     const canvas = document.createElement('canvas');
     canvas.width = 500;
     canvas.height = height;
@@ -14,12 +14,12 @@ const makeWaveTestImage = (page, name, height, color, markEdges = false) => (
     ctx.fillRect(0, 0, 500, height);
     if (markEdges) {
       ctx.fillStyle = '#ff0000';
-      ctx.fillRect(0, 4, 14, 17);
+      ctx.fillRect(0, 4, markerWidth, 17);
       ctx.fillStyle = '#00ff00';
-      ctx.fillRect(486, 4, 14, 17);
+      ctx.fillRect(canvas.width - markerWidth, 4, markerWidth, 17);
     }
     return canvas.toDataURL('image/png').split(',')[1];
-  }, { height, color, markEdges }).then((base64) => ({
+  }, { height, color, markEdges, markerWidth }).then((base64) => ({
     name, mimeType: 'image/png', buffer: Buffer.from(base64, 'base64')
   }))
 );
@@ -67,6 +67,28 @@ const compareSeamPixels = (page, wave, straight, { horizontal, seam, from, to, e
     pngs: [wave, straight].map((bytes) => `data:image/png;base64,${bytes.toString('base64')}`),
     horizontal, seam, from, to, end
   })
+);
+
+const countEdgeMarkers = (page, bytes) => (
+  page.evaluate(async (dataUrl) => {
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let red = 0;
+    let green = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 2] !== 0 || data[i + 3] !== 255) continue;
+      if (data[i] === 255 && data[i + 1] === 0) red += 1;
+      if (data[i] === 0 && data[i + 1] === 255) green += 1;
+    }
+    return { red, green };
+  }, `data:image/png;base64,${bytes.toString('base64')}`)
 );
 
 test.describe('Wave seam overlap', () => {
@@ -147,6 +169,42 @@ test.describe('Wave seam overlap', () => {
       });
     }
   }
+
+  test('Grid Auto: default wave export preserves both ends of a narrow banner', async ({ page }, testInfo) => {
+    await gotoApp(page);
+    await uploadFiles(page, await Promise.all([
+      makeWaveTestImage(page, 'banner.png', 25, '#ffff00', true, 20),
+      makeWaveTestImage(page, 'base.png', 300, '#0000ff')
+    ]));
+    await chooseDirection(page, '网格');
+    await expect(page.getByLabel('网格布局')).toHaveValue('auto');
+    const waveToggle = page.getByRole('checkbox', { name: '波浪接缝' });
+    await expect(waveToggle).toBeChecked();
+    await expectResultSize(page, 1000, 300);
+
+    const { bytes: wave } = await downloadAndRead(page, '下载 PNG');
+    await waveToggle.uncheck();
+    await expectResultSize(page, 1000, 300);
+    const { bytes: straight } = await downloadAndRead(page, '下载 PNG');
+    await testInfo.attach('auto-grid-wave-on', { body: wave, contentType: 'image/png' });
+    await testInfo.attach('auto-grid-wave-off', { body: straight, contentType: 'image/png' });
+    expect(pngSize(wave)).toEqual({ width: 1000, height: 300 });
+
+    const [wavyMarkers, flatMarkers] = await Promise.all([
+      countEdgeMarkers(page, wave), countEdgeMarkers(page, straight)
+    ]);
+    expect(flatMarkers.red).toBeGreaterThan(300);
+    expect(flatMarkers.green).toBeGreaterThan(300);
+    expect.soft(wavyMarkers.red, 'wave preserves the left red marker').toBeGreaterThan(flatMarkers.red * 0.9);
+    expect.soft(wavyMarkers.green, 'wave preserves the right green marker').toBeGreaterThan(flatMarkers.green * 0.9);
+
+    const changed = await compareSeamPixels(page, wave, straight, {
+      // Include the partially covered rows at the banner's half-pixel ends.
+      horizontal: true, seam: 500, from: 137, to: 163
+    });
+    expect(changed.shiftedImageColor, 'the shared wave moves banner color into the blue image').toBeGreaterThan(0);
+    expect(changed.outsideAlpha, 'the wave leaves exposed edges straight').toBe(0);
+  });
 
   for (const gap of [0, 32]) {
     test(`Grid Auto: waves stay on shared edges at ${gap} px spacing`, async ({ page }, testInfo) => {
