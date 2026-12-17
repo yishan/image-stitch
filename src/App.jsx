@@ -452,10 +452,10 @@ function App() {
 
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (isEditableTarget(event.target)) return;
       const meta = event.metaKey || event.ctrlKey;
 
       if (meta && event.key.toLowerCase() === 'z') {
+        if (isEditableTarget(event.target, { allowSelect: true })) return;
         event.preventDefault();
         setHistory((previous) => {
           const next = event.shiftKey ? redoHistory(previous) : undoHistory(previous);
@@ -468,6 +468,7 @@ function App() {
         return;
       }
 
+      if (isEditableTarget(event.target)) return;
       if (!meta && (event.key === 'Delete' || event.key === 'Backspace') && activeSelectedId) {
         event.preventDefault();
         handleRemoveImage(activeSelectedId);

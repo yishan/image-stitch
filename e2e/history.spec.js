@@ -4,6 +4,54 @@ import { chooseDirection, expectResultSize, gotoApp, openSettings, runOnlyIn, se
 test.describe('Settings undo', () => {
   runOnlyIn('desktop-chromium');
 
+  test('undoes and redoes the grid preset without blurring the select', async ({ page }) => {
+    await gotoApp(page);
+    await uploadScreens(page, 2);
+    await chooseDirection(page, '网格');
+
+    const thumbnails = page.locator('.thumb');
+    await thumbnails.first().locator('.thumb-select').click();
+    await expect(thumbnails.first()).toHaveClass(/is-selected/);
+
+    const preset = page.getByLabel('网格布局');
+    await expect(preset).toHaveValue('auto');
+    await preset.focus();
+    await preset.selectOption('2x2');
+    await expect(preset).toHaveValue('2x2');
+
+    for (const key of ['Backspace', 'Delete']) {
+      await expect(preset).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(thumbnails).toHaveCount(2);
+    }
+
+    await expect(preset).toBeFocused();
+    await page.keyboard.press('Control+z');
+    await expect(preset).toHaveValue('auto');
+    await expect(preset).toBeFocused();
+    await page.keyboard.press('Control+Shift+z');
+    await expect(preset).toHaveValue('2x2');
+  });
+
+  test('undoes and redoes the export size without blurring the select', async ({ page }) => {
+    await gotoApp(page);
+    await uploadScreens(page, 2);
+    await openSettings(page);
+
+    const size = page.getByLabel('尺寸', { exact: true });
+    await expect(size).toHaveValue('auto');
+    await size.focus();
+    await size.selectOption('width1080');
+    await expect(size).toHaveValue('width1080');
+
+    await expect(size).toBeFocused();
+    await page.keyboard.press('Control+z');
+    await expect(size).toHaveValue('auto');
+    await expect(size).toBeFocused();
+    await page.keyboard.press('Control+Shift+z');
+    await expect(size).toHaveValue('width1080');
+  });
+
   test('re-clicking the active layout preserves redo', async ({ page }) => {
     await gotoApp(page);
     await uploadScreens(page, 2);
