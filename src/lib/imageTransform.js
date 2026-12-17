@@ -58,11 +58,19 @@ export const getRotatedDimensions = (width, height, rotate = 0) => (
         : { width, height }
 );
 
-export const withImageTransform = (images, id, patch) => images.map((image) => (
-    image.id === id
-        ? { ...image, transform: normalizeTransform({ ...image.transform, ...patch }) }
-        : image
-));
+export const withImageTransform = (images, id, patch) => {
+    const index = images.findIndex((image) => image.id === id);
+    if (index === -1) return images;
+
+    const image = images[index];
+    const current = normalizeTransform(image.transform);
+    const next = normalizeTransform({ ...image.transform, ...patch });
+    if (Object.entries(next).every(([key, value]) => current[key] === value)) return images;
+
+    const nextImages = images.slice();
+    nextImages[index] = { ...image, transform: next };
+    return nextImages;
+};
 
 export const ensureImageTransforms = (images) => images.map((image) => (
     image.transform ? image : { ...image, transform: DEFAULT_TRANSFORM }
