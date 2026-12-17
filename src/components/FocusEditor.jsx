@@ -100,6 +100,7 @@ const FocusEditor = ({ image, index, cellAspect, onChange }) => {
     };
 
     const handlePointerDown = (event) => {
+        if (dragRef.current) return;
         if (event.pointerType === 'mouse' && event.button !== 0) return;
         const size = metrics();
         if (!size) return;
@@ -143,23 +144,33 @@ const FocusEditor = ({ image, index, cellAspect, onChange }) => {
         setDraft(next);
     };
 
-    const finishDrag = (event) => {
+    const clearDrag = (event) => {
         const drag = dragRef.current;
-        if (!drag) return;
+        if (!drag || drag.pointerId !== event.pointerId) return null;
         dragRef.current = null;
 
-        if (event?.currentTarget?.hasPointerCapture?.(drag.pointerId)) {
+        if (event.currentTarget.hasPointerCapture?.(drag.pointerId)) {
             event.currentTarget.releasePointerCapture(drag.pointerId);
         }
 
-        const finalFocus = drag.last;
         setDraft(null);
+        return drag;
+    };
 
+    const handlePointerUp = (event) => {
+        const drag = clearDrag(event);
+        if (!drag) return;
+
+        const finalFocus = drag.last;
         const changed = Math.abs(finalFocus.x - transform.focusX) > 0.0001
             || Math.abs(finalFocus.y - transform.focusY) > 0.0001;
         if (drag.moved && changed) {
             onChange(image.id, { focusX: finalFocus.x, focusY: finalFocus.y });
         }
+    };
+
+    const cancelDrag = (event) => {
+        clearDrag(event);
     };
 
     const handleKeyDown = (event) => {
@@ -228,9 +239,9 @@ const FocusEditor = ({ image, index, cellAspect, onChange }) => {
                 aria-describedby={hintId}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
-                onPointerUp={finishDrag}
-                onPointerCancel={finishDrag}
-                onLostPointerCapture={finishDrag}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={cancelDrag}
+                onLostPointerCapture={cancelDrag}
                 onKeyDown={handleKeyDown}
             >
                 <canvas ref={canvasRef} className="focus-editor__canvas" aria-hidden="true" />
